@@ -51,7 +51,7 @@ struct LinuxSpeechDispatcher::Impl {
     SPEECH_API(modules,spd_list_modules) SPEECH_API(freeModules,free_spd_modules)
     SPEECH_API(setModule,spd_set_output_module) SPEECH_API(listVoices,spd_list_synthesis_voices)
     SPEECH_API(freeVoices,free_spd_voices) SPEECH_API(setLanguage,spd_set_language)
-    SPEECH_API(setVoice,spd_set_synthesis_voice) SPEECH_API(setVolume,spd_set_volume)
+    SPEECH_API(setVoice,spd_set_synthesis_voice) SPEECH_API(setVolume,spd_set_volume) SPEECH_API(setRate,spd_set_voice_rate)
     SPEECH_API(say,spd_say) SPEECH_API(cancel,spd_cancel) SPEECH_API(notifyOn,spd_set_notification_on)
 #undef SPEECH_API
     bool load() {
@@ -61,7 +61,7 @@ struct LinuxSpeechDispatcher::Impl {
         LOAD_API(modules,spd_list_modules) LOAD_API(freeModules,free_spd_modules)
         LOAD_API(setModule,spd_set_output_module) LOAD_API(listVoices,spd_list_synthesis_voices)
         LOAD_API(freeVoices,free_spd_voices) LOAD_API(setLanguage,spd_set_language)
-        LOAD_API(setVoice,spd_set_synthesis_voice) LOAD_API(setVolume,spd_set_volume)
+        LOAD_API(setVoice,spd_set_synthesis_voice) LOAD_API(setVolume,spd_set_volume) LOAD_API(setRate,spd_set_voice_rate)
         LOAD_API(say,spd_say) LOAD_API(cancel,spd_cancel) LOAD_API(notifyOn,spd_set_notification_on)
 #undef LOAD_API
         return true;
@@ -125,9 +125,16 @@ bool LinuxSpeechDispatcher::initialize() {
     error_=QStringLiteral("此构建未启用 Speech Dispatcher 适配器。"); return false;
 #endif
 }
-bool LinuxSpeechDispatcher::prepare(const QString &text) {
+QList<LinuxSpeechVoice> LinuxSpeechDispatcher::availableVoices() {
+    error_.clear();
+    return initialize() ? d_->voices : QList<LinuxSpeechVoice>{};
+}
+bool LinuxSpeechDispatcher::prepare(const QString &text,const QString &voiceId) {
     error_.clear(); if(!initialize()) return false;
-    const int index=chooseVoice(d_->voices,text);
+    const auto selected=std::find_if(d_->voices.cbegin(),d_->voices.cend(),[&](const LinuxSpeechVoice &voice) {
+        return !voiceId.isEmpty() && voice.id()==voiceId;
+    });
+    const auto index=selected==d_->voices.cend() ? chooseVoice(d_->voices,text) : selected-d_->voices.cbegin();
     if(index<0) {error_=QStringLiteral("未安装适合当前文字语言的声音。"); return false;}
     voice_=d_->voices[index];
 #ifdef JIETUBA_HAS_SPEECH_DISPATCHER
@@ -141,12 +148,12 @@ bool LinuxSpeechDispatcher::prepare(const QString &text) {
 #endif
     return true;
 }
-bool LinuxSpeechDispatcher::speak(const QString &text,int volume) {
+bool LinuxSpeechDispatcher::speak(const QString &text,int volume,int rate,const QString &voiceId) {
     if(text.trimmed().isEmpty()) return false;
     if(active_) stop();
-    if(!prepare(text)) return false;
+    if(!prepare(text,voiceId)) return false;
 #ifdef JIETUBA_HAS_SPEECH_DISPATCHER
-    if((volume>=0 && d_->setVolume(d_->connection,std::clamp(volume,0,100)*2-100)<0) || (d_->message=d_->say(d_->connection,SPD_MESSAGE,text.toUtf8().constData()))<0) {
+    if(d_->setRate(d_->connection,std::clamp(rate,-100,100))<0 || (volume>=0 && d_->setVolume(d_->connection,std::clamp(volume,0,100)*2-100)<0) || (d_->message=d_->say(d_->connection,SPD_MESSAGE,text.toUtf8().constData()))<0) {
         error_=QStringLiteral("语音服务未能接受朗读请求。"); closeConnection(); return false;
     }
     setActive(true); return true;

@@ -1,13 +1,48 @@
 #pragma once
+#include "kwin_pointer_tracker.h"
 #include <QPointer>
 #include <QRectF>
 #include <QWidget>
 #include <QVariantAnimation>
 #include <QTimer>
 #include <QProcess>
+#include <functional>
 #include <optional>
 
 class QScreen;
+class QPainter;
+
+// Output-local selection hints shared by live and frozen surfaces. The animated
+// rectangle is only visual; clicks always use the current hit target.
+class LinuxSelectionAssist final : public QObject {
+public:
+    LinuxSelectionAssist(QScreen *screen, bool crosshair, const QString &mode, bool animate,
+                         QWidget *owner, std::function<void()> repaint,
+                         std::optional<QList<KWinWindowHit>> frozenWindows = std::nullopt);
+    void setActive(bool active);
+    void move(const QPointF &position);
+    void leave();
+    QRect targetAt(const QPointF &position) const;
+    QRect outline() const { return drawn_; }
+    void paintCrosshair(QPainter &painter, const QSize &size) const;
+    void windowHit(QPoint point, QRect bounds, int pid);
+private:
+    void resolveHit();
+    void setSnap(const QRect &area);
+    void probeElement();
+    QPointer<QScreen> screen_;
+    std::function<void()> repaint_;
+    QVariantAnimation animation_;
+    QTimer probeTimer_;
+    QProcess probe_;
+    QRect target_, drawn_, window_, element_, probeWindow_;
+    QPoint hitPoint_, probePoint_;
+    quint64 probeSerial_ = 0;
+    int hitPid_ = 0, probePid_ = 0;
+    bool crosshair_, animate_, elements_, active_ = true;
+    std::optional<QPointF> pointer_;
+    std::optional<QList<KWinWindowHit>> frozenWindows_;
+};
 
 /**
  * 实时桌面的透明选区层：只绘制边框与提示，不持有截图，不用黑色底图遮盖桌面。
@@ -42,18 +77,9 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 private:
-    void setSnap(QRect area);
-    void probeElement();
     void leaveEvent(QEvent *) override;
-    QVariantAnimation snapAnimation_;
-    QTimer probeTimer_;
-    QProcess probe_;
-    QRect target_, drawn_, window_, pressSnap_, probeWindow_;
-    QPoint hitPoint_, probePoint_;
-    quint64 probeSerial_=0;
-    int hitPid_=0, probePid_=0;
-    bool crosshair_=false, animate_=false, elements_=false;
-    std::optional<QPoint> pointer_;
+    LinuxSelectionAssist *assist_ = nullptr;
+    QRect pressSnap_;
     QPointF bounded(const QPointF &position) const;
     void acceptRegion(const QRectF &region);
     QPointer<QScreen> screen_;

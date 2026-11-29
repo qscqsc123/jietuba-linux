@@ -100,6 +100,62 @@ int main(int argc, char **argv) {
         QTest::mouseDClick(view->viewport(),Qt::LeftButton,Qt::NoModifier,point);
         return type("zhongwen",QStringLiteral("中文")) ? 0 : 3;
     }
+    if (app.arguments().contains("--translation-settings")) {
+        QTemporaryDir dir;
+        LinuxSettings settings(dir.filePath("translation.ini"));
+        settings.setTranslationProvider(QStringLiteral("libretranslate"));
+        LinuxSettingsWindow window(settings);
+        window.showTranslationPage();
+        auto *test = window.findChild<QPushButton *>("testTranslationConnection");
+        auto *endpoint = window.findChild<QLineEdit *>("translationEndpoint");
+        auto *rate = window.findChild<QSpinBox *>("translationSpeechRate");
+        auto *volume = window.findChild<QSpinBox *>("translationSpeechVolume");
+        if (!test || !endpoint || !rate || !volume) return 1;
+        const auto *status = window.findChild<QLabel *>("translationConnectionStatus");
+        test->click();
+        if (!test->isEnabled() || !status || !status->text().startsWith(QStringLiteral("✗"))) return 2;
+
+        QTcpServer server;
+        if (!server.listen(QHostAddress::LocalHost)) return 3;
+        QByteArray request;
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                request += socket->readAll();
+                if (!request.contains("Hello, world!")) return;
+                const QByteArray json = R"({"translatedText":"sample translated"})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                    + QByteArray::number(json.size()) + "\r\n\r\n" + json);
+                socket->disconnectFromHost();
+            });
+        });
+        endpoint->setText(QStringLiteral("http://127.0.0.1:%1/translate").arg(server.serverPort()));
+        test->click();
+        if (test->isEnabled()) return 4;
+        for (int i = 0; i < 100 && !test->isEnabled(); ++i) QTest::qWait(10);
+        if (!test->isEnabled() || !request.startsWith("POST /translate") || !request.contains("Hello, world!")) return 5;
+        if (!status->text().contains("sample translated")) return 6;
+        rate->setValue(-25);
+        volume->setValue(38);
+        const LinuxSettings reopened(settings.fileName());
+        if (reopened.speechRate() != -25 || reopened.speechVolume() != 38) return 7;
+        LinuxTranslationResultWindow translation(QStringLiteral("sample"), settings);
+        bool sourceEnabled = false, targetDisabled = false;
+        for (auto *button : translation.findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("朗读原文")) sourceEnabled = button->isEnabled();
+            if (button->text() == QStringLiteral("朗读译文")) targetDisabled = !button->isEnabled();
+        }
+        if (!sourceEnabled || !targetDisabled) return 8;
+        QImage source(20, 20, QImage::Format_RGB32);
+        source.fill(Qt::white);
+        LinuxOcrResultWindow ocr(source, nullptr, [](const QImage &) {
+            return LinuxOcrResult{QStringLiteral("识别结果"), QStringLiteral("zh"), {}};
+        });
+        for (int i = 0; i < 100 && ocr.text().isEmpty(); ++i) QTest::qWait(10);
+        for (auto *button : ocr.findChildren<QPushButton *>())
+            if (button->text() == QStringLiteral("朗读文字")) return button->isEnabled() ? 0 : 9;
+        return 9;
+    }
     if (app.arguments().contains("--translation-theme")) {
         QTemporaryDir dir;
         LinuxSettings settings(dir.filePath("theme.ini"));
@@ -379,10 +435,12 @@ int main(int argc, char **argv) {
         // 离屏测试注入整屏帧，验证冻结文档和连续取消，不访问真实桌面。
         // Inject a complete frame offscreen; verify frozen editor lifecycle without a real capture backend.
         const auto frozen=[&]() -> CapturePreview * {
-            QTest::qWait(20); // 等待离屏输出定位，早于实际采集的延迟回调。 / Resolve output before capture dispatch.
             QImage frame(app.primaryScreen()->size(),QImage::Format_RGB32); frame.fill(Qt::green);
             auto *router=session.findChild<CaptureRouter *>();
-            if(router) emit router->frameReady(frame);
+            if (router) {
+                router->stop();
+                emit router->frameReady(frame);
+            }
             for(auto *top:app.topLevelWidgets())
                 if(auto *e=dynamic_cast<CapturePreview *>(top);e && e->isVisible() && e->isEnabled()) return e;
             return nullptr;
@@ -396,6 +454,47 @@ int main(int argc, char **argv) {
             QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
             if(capture || !launcher.isVisible()) return fail("cancel did not clear frozen document or hid settings");
         }
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::Crosshair, true);
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::SnapAnimation, true);
+        settings.setSmartSelectionMode("window");
+        auto *output = app.primaryScreen();
+        const QPoint outputOrigin = output->geometry().topLeft();
+        const QRect initial(45, 65, 100, 85), next(160, 85, 120, 86);
+        QImage frame(output->size(), QImage::Format_RGB32);
+        frame.fill(Qt::green);
+        CapturePreview assisted(frame, &settings);
+        assisted.setOverlayMode([&] { assisted.hide(); });
+        const QList<KWinWindowHit> windows{{initial.translated(outputOrigin), 1},
+                                           {next.translated(outputOrigin), 1}, {output->geometry(), 2}};
+        assisted.configureFrozenOutput(output, windows);
+        assisted.prepareOverlayOnScreen(output);
+        assisted.showPreparedOverlay();
+        auto *assistedView = dynamic_cast<PreviewView *>(assisted.findChild<QGraphicsView *>());
+        if (!assistedView || !assistedView->selectionAssist) return fail("missing frozen selection assist");
+        auto *aid = assistedView->selectionAssist;
+        auto *viewport = assistedView->viewport();
+        const auto movePointer = [viewport](const QPoint &point) {
+            QMouseEvent move(QEvent::MouseMove, point, viewport->mapToGlobal(point), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QApplication::sendEvent(viewport, &move);
+        };
+        aid->leave();
+        const auto unassisted = viewport->grab().toImage();
+        movePointer(initial.center());
+        const auto crosshair = viewport->grab().toImage();
+        const QRect horizontal(0, initial.center().y() - 2, 36, 5);
+        const QRect vertical(initial.center().x() - 2, viewport->height() - 48, 5, 32);
+        if (crosshair.copy(horizontal) == unassisted.copy(horizontal) || crosshair.copy(vertical) == unassisted.copy(vertical))
+            return fail("frozen crosshair did not span both viewport axes");
+        if (aid->outline() != initial) return fail("window mode did not highlight its first target");
+        movePointer(next.center());
+        if (aid->outline() == next || aid->targetAt(next.center()) != next)
+            return fail("animated preview either jumped or changed the hit target");
+        QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, next.center());
+        if (assisted.captureBounds() != next ||
+            static_cast<LinuxAnnotationCanvas &>(assisted).result().pixelColor(0, 0) != QColor(Qt::green))
+            return fail("click during transition did not export the latest target's frozen pixels");
+        QTest::keyClick(assistedView, Qt::Key_Escape);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         session.startRecording();
         LinuxRegionSelector *recordSelector = nullptr;
         if(!QTest::qWaitFor([&]{

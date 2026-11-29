@@ -1,5 +1,4 @@
 #include "region_selector.h"
-#include "kwin_pointer_tracker.h"
 #include <QApplication>
 #include <QFileInfo>
 #include "wayland_surface_support.h"
@@ -56,46 +55,150 @@ LinuxRegionSelector::LinuxRegionSelector(QScreen *screen) : screen_(screen) {
     connect(screen, &QObject::destroyed, this, cancel);
     ensurePolished();
 }
-void LinuxRegionSelector::configureAssist(bool crosshair,const QString &mode,bool animate) {
-    crosshair_=crosshair; animate_=animate; elements_=mode=="element";
-    if(mode=="off") return;
-    snapAnimation_.setDuration(95);
-    connect(&snapAnimation_,&QVariantAnimation::valueChanged,this,[this](const QVariant &v){drawn_=v.toRect(); update();});
-    probeTimer_.setSingleShot(true); probeTimer_.setInterval(110);
-    connect(&probeTimer_,&QTimer::timeout,this,&LinuxRegionSelector::probeElement);
-    connect(&probe_,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
-        if(code || status!=QProcess::NormalExit || parked_ || dragging_ || !screen_ || hitPid_!=probePid_ || probePoint_!=hitPoint_ || window_!=probeWindow_) return;
-        const auto values=probe_.readAllStandardOutput().simplified().split(' '); if(values.size()!=4) return;
-        QRect r(values[0].toInt(),values[1].toInt(),values[2].toInt(),values[3].toInt());
-        if(r.contains(hitPoint_)) setSnap(r.intersected(window_).intersected(screen_->geometry()).translated(-screen_->geometry().topLeft()));
+LinuxSelectionAssist::LinuxSelectionAssist(QScreen *screen, bool crosshair, const QString &mode,
+                                           bool animate, QWidget *owner, std::function<void()> repaint,
+                                           std::optional<QList<KWinWindowHit>> frozenWindows)
+    : QObject(owner), screen_(screen), repaint_(std::move(repaint)), crosshair_(crosshair),
+      animate_(animate), elements_(mode == "element"), frozenWindows_(std::move(frozenWindows)) {
+    animation_.setDuration(95);
+    animation_.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&animation_, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        drawn_ = value.toRect();
+        repaint_();
     });
-    auto *tracker=new KWinPointerTracker(this);
-    connect(tracker,&KWinPointerTracker::windowHit,this,[this](QPoint point,QRect window,int pid){
-        if(!screen_ || completed_ || parked_ || dragging_ || heldRegion_) return;
-        const auto output=screen_->geometry(); hitPoint_=point; hitPid_=pid; window_=window;
-        if(!output.contains(point)) window_={};
-        setSnap(window_.intersected(output).translated(-output.topLeft()));
-        if(elements_ && !window_.isEmpty()) probeTimer_.start();
+    if (mode == "off") { frozenWindows_.reset(); return; }
+    if (elements_) {
+        probeTimer_.setSingleShot(true);
+        probeTimer_.setInterval(110);
+        connect(&probeTimer_, &QTimer::timeout, this, &LinuxSelectionAssist::probeElement);
+        connect(&probe_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            if (code || status != QProcess::NormalExit || !active_ || !screen_ || !pointer_ ||
+                hitPid_ != probePid_ || hitPoint_ != probePoint_ || window_ != probeWindow_ ||
+                pointer_->toPoint() + screen_->geometry().topLeft() != probePoint_) return;
+            const auto values = probe_.readAllStandardOutput().simplified().split(' ');
+            if (values.size() != 4) return;
+            const QRect element(values[0].toInt(), values[1].toInt(), values[2].toInt(), values[3].toInt());
+            if (element.contains(hitPoint_)) {
+                const auto output = screen_->geometry();
+                element_ = element.intersected(window_);
+                setSnap(element_.intersected(output).translated(-output.topLeft()));
+            }
+        });
+    }
+    if (frozenWindows_) return;
+    auto *tracker = new KWinPointerTracker(this);
+    connect(tracker, &KWinPointerTracker::windowHit, this, &LinuxSelectionAssist::windowHit);
+    QTimer::singleShot(0, tracker, [tracker] { tracker->start(true); });
+}
+
+void LinuxSelectionAssist::setActive(bool active) {
+    active_ = active;
+    if (!active_) leave();
+}
+
+void LinuxSelectionAssist::move(const QPointF &position) {
+    if (!active_) return;
+    if (pointer_ && *pointer_ == position) return;
+    pointer_ = position;
+    if (frozenWindows_ && screen_) {
+        const auto origin = screen_->geometry().topLeft();
+        const auto point = position + origin;
+        const auto hit = std::find_if(frozenWindows_->cbegin(), frozenWindows_->cend(),
+                                     [point](const auto &window) { return window.bounds.contains(point); });
+        // Hit-test with KWin's fractional coordinates before aligning the outline to the widget grid.
+        windowHit(position.toPoint() + origin, hit == frozenWindows_->cend() ? QRect() : hit->bounds.toAlignedRect(),
+                  hit == frozenWindows_->cend() ? 0 : hit->pid);
+    } else {
+        resolveHit();
+    }
+    if (crosshair_) repaint_();
+}
+
+void LinuxSelectionAssist::leave() {
+    pointer_.reset();
+    if (frozenWindows_) { hitPoint_ = {}; window_ = {}; hitPid_ = 0; element_ = {}; }
+    probeTimer_.stop();
+    setSnap({});
+    if (crosshair_) repaint_();
+}
+
+QRect LinuxSelectionAssist::targetAt(const QPointF &position) const {
+    if (!active_ || !screen_) return {};
+    if (frozenWindows_) return pointer_ == position && QRectF(target_).contains(position) ? target_ : QRect();
+    const auto pixel = position.toPoint();
+    return target_.contains(pixel) && pixel + screen_->geometry().topLeft() == hitPoint_ ? target_ : QRect();
+}
+
+void LinuxSelectionAssist::windowHit(QPoint point, QRect bounds, int pid) {
+    if (point == hitPoint_ && bounds == window_ && pid == hitPid_) return;
+    hitPoint_ = point;
+    if (bounds != window_ || pid != hitPid_ || !element_.contains(point)) element_ = {};
+    window_ = bounds;
+    hitPid_ = pid;
+    resolveHit();
+}
+
+void LinuxSelectionAssist::resolveHit() {
+    probeTimer_.stop();
+    if (!active_ || !screen_ || !pointer_) return;
+    const auto output = screen_->geometry();
+    const auto point = pointer_->toPoint() + output.topLeft();
+    if (point != hitPoint_) return;
+    const auto hit = element_.contains(point) ? element_ : window_;
+    setSnap(hit.intersected(output).translated(-output.topLeft()));
+    if (elements_ && hitPid_ > 0 && !window_.isEmpty()) probeTimer_.start();
+}
+
+void LinuxSelectionAssist::probeElement() {
+    if (!active_ || !pointer_ || hitPid_ <= 0 || window_.isEmpty()) return;
+    if (probe_.state() != QProcess::NotRunning) { probeTimer_.start(); return; }
+    const auto path = QCoreApplication::applicationDirPath() + "/jietuba-smart-element";
+    if (!QFileInfo(path).isExecutable()) return;
+    probePoint_ = hitPoint_;
+    probeWindow_ = window_;
+    probePid_ = hitPid_;
+    probe_.start(path, {QString::number(hitPid_), QString::number(hitPoint_.x()), QString::number(hitPoint_.y()),
+                        QString::number(window_.x()), QString::number(window_.y())});
+    const auto serial = ++probeSerial_;
+    QTimer::singleShot(1200, this, [this, serial] {
+        if (serial == probeSerial_ && probe_.state() != QProcess::NotRunning) probe_.kill();
     });
-    tracker->start(true);
 }
-void LinuxRegionSelector::probeElement() {
-    if(parked_ || dragging_ || completed_ || !hitPid_ || window_.isEmpty()) return;
-    if(probe_.state()!=QProcess::NotRunning) {probeTimer_.start(); return;}
-    const auto path=QCoreApplication::applicationDirPath()+"/jietuba-smart-element"; if(!QFileInfo(path).isExecutable()) return;
-    probePoint_=hitPoint_; probeWindow_=window_; probePid_=hitPid_;
-    probe_.start(path,{QString::number(hitPid_),QString::number(hitPoint_.x()),QString::number(hitPoint_.y()),QString::number(window_.x()),QString::number(window_.y())});
-    const auto serial=++probeSerial_;
-    QTimer::singleShot(1200,this,[this,serial]{if(serial==probeSerial_ && probe_.state()!=QProcess::NotRunning) probe_.kill();});
+
+void LinuxSelectionAssist::setSnap(const QRect &area) {
+    if (area == target_) return;
+    target_ = area;
+    animation_.stop();
+    if (!animate_ || area.isEmpty() || drawn_.isEmpty()) {
+        drawn_ = area;
+        repaint_();
+        return;
+    }
+    animation_.setStartValue(drawn_);
+    animation_.setEndValue(area);
+    animation_.start();
 }
-void LinuxRegionSelector::setSnap(QRect area) {
-    if(area==target_) return;
-    target_=area; snapAnimation_.stop();
-    if(!animate_ || area.isEmpty() || drawn_.isEmpty()) {drawn_=area;update();return;}
-    snapAnimation_.setStartValue(drawn_);snapAnimation_.setEndValue(area);snapAnimation_.start();
+
+void LinuxSelectionAssist::paintCrosshair(QPainter &painter, const QSize &size) const {
+    if (!crosshair_ || !pointer_) return;
+    painter.save();
+    const QLineF lines[] = {
+        QLineF(0, pointer_->y(), size.width(), pointer_->y()),
+        QLineF(pointer_->x(), 0, pointer_->x(), size.height())
+    };
+    painter.setPen(QPen(QColor(0, 0, 0, 180), 3));
+    painter.drawLines(lines, 2);
+    painter.setPen(QPen(jietuba::get_theme().theme_color(), 1, Qt::DashLine));
+    painter.drawLines(lines, 2);
+    painter.restore();
+}
+
+void LinuxRegionSelector::configureAssist(bool crosshair, const QString &mode, bool animate) {
+    assist_ = new LinuxSelectionAssist(screen_, crosshair, mode, animate, this, [this] { update(); });
 }
 void LinuxRegionSelector::leaveEvent(QEvent *event) {
-    pointer_.reset(); if(!dragging_) setSnap({}); update(); QWidget::leaveEvent(event);
+    if (assist_) assist_->leave();
+    QWidget::leaveEvent(event);
 }
 void LinuxRegionSelector::showPrepared() {
     if (layer_) show();
@@ -105,6 +208,7 @@ void LinuxRegionSelector::showPrepared() {
 }
 void LinuxRegionSelector::setParked(bool parked) {
     parked_ = parked;
+    if (assist_) assist_->setActive(!parked);
     if (parked && dragging_) {
         dragging_ = false; heldRegion_ = !region_.isEmpty();
         if (QWidget::mouseGrabber() == this) releaseMouse();
@@ -152,14 +256,16 @@ void LinuxRegionSelector::mousePressEvent(QMouseEvent *event) {
     if (event->button() != Qt::LeftButton) return;
     if (heldRegion_) { if (region_.contains(event->position())) acceptRegion(region_); return; }
     start_ = bounded(event->position());
-    pointer_=start_.toPoint(); pressSnap_=target_.contains(*pointer_) ? target_ : QRect();
+    if (assist_) assist_->move(start_);
+    pressSnap_ = assist_ ? assist_->targetAt(start_) : QRect();
     region_ = {};
     dragging_ = true;
     update();
 }
 void LinuxRegionSelector::mouseMoveEvent(QMouseEvent *event) {
     if (parked_ || completed_) return;
-    pointer_=event->position().toPoint(); if (!dragging_) { if(crosshair_) update(); return; }
+    if (assist_) assist_->move(event->position());
+    if (!dragging_) return;
     region_ = QRectF(start_, bounded(event->position())).normalized();
     update();
 }
@@ -188,11 +294,8 @@ void LinuxRegionSelector::paintEvent(QPaintEvent *) {
     if (withdrawing_) return;
     painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
     painter.setRenderHint(QPainter::Antialiasing);
-    if(crosshair_ && pointer_ && !parked_) {
-        painter.setPen(QPen(jietuba::get_theme().theme_color(),1,Qt::DashLine));
-        painter.drawLine(0,pointer_->y(),width(),pointer_->y()); painter.drawLine(pointer_->x(),0,pointer_->x(),height());
-    }
-    const QRectF outline=!dragging_ && !heldRegion_ ? QRectF(drawn_) : region_;
+    if (assist_) assist_->paintCrosshair(painter, size());
+    const QRectF outline = !dragging_ && !heldRegion_ ? QRectF(assist_ ? assist_->outline() : QRect()) : region_;
     if (!outline.isEmpty()) {
         // 选区内部绝不绘制边框：即使合成器暂时保留关闭动画，区域像素也不会包含绿框。
         // Draw strictly outside the selected pixels, including during a compositor's closing animation.
@@ -203,7 +306,7 @@ void LinuxRegionSelector::paintEvent(QPaintEvent *) {
     }
     // 只画一小块提示，不填充整个窗口；桌面视频、窗口和鼠标下的内容仍实时可见。
     // Paint only a compact hint; video and desktop contents remain live through the surface.
-    const QString hint = !dragging_ && !heldRegion_ && !target_.isEmpty() ? QStringLiteral("单击选中目标 · 拖动自由框选 · Esc 取消")
+    const QString hint = !dragging_ && !heldRegion_ && !outline.isEmpty() ? QStringLiteral("单击选中目标 · 拖动自由框选 · Esc 取消")
         : region_.isEmpty() ? QStringLiteral("拖动框选 · 双击/Enter 全屏 · Esc 取消")
         : heldRegion_ && !parked_ ? QStringLiteral("点击框内或 Enter 截图 · Esc 取消")
         : QStringLiteral("%1 × %2 · 松开鼠标截图").arg(qRound(region_.width())).arg(qRound(region_.height()));

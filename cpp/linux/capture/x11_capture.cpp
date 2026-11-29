@@ -1,15 +1,17 @@
 #include "x11_capture.h"
 #include <QGuiApplication>
 #include <QPainter>
-#include <QPixmap>
 #include <QScreen>
 
 #ifdef Q_OS_LINUX
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#ifdef JIETUBA_HAS_XFIXES
 #include <X11/extensions/Xfixes.h>
-#include <X11/extensions/Xrandr.h>
-#include <cstring>
+#endif
+#include <array>
+#include <bit>
+#include <memory>
 #endif
 
 bool X11Capture::available() {
@@ -93,105 +95,68 @@ CaptureResult X11Capture::captureX11Region(const QRect &region, const std::atomi
         return {{}, name, QStringLiteral("XGetImage 失败")};
     }
     
-    // 转换 XImage 到 QImage
-    QImage image(region.width(), region.height(), QImage::Format_RGB32);
-    
-    // X11 图像格式转换（处理不同的位深度和字节序）
-    if (ximage->bits_per_pixel == 32) {
-        // 32-bit color
-        for (int y = 0; y < region.height(); ++y) {
-            if (cancelled.load()) {
-                XDestroyImage(ximage);
-                XCloseDisplay(display);
-                return {{}, name, QStringLiteral("已取消")};
-            }
-            
-            QRgb *scanLine = reinterpret_cast<QRgb*>(image.scanLine(y));
-            const char *xline = ximage->data + y * ximage->bytes_per_line;
-            
-            for (int x = 0; x < region.width(); ++x) {
-                const unsigned long pixel = *reinterpret_cast<const unsigned long*>(xline + x * 4);
-                // X11 通常是 BGR 格式
-                const int b = (pixel & ximage->blue_mask) >> 0;
-                const int g = (pixel & ximage->green_mask) >> 8;
-                const int r = (pixel & ximage->red_mask) >> 16;
-                scanLine[x] = qRgb(r, g, b);
-            }
-        }
-    } else if (ximage->bits_per_pixel == 24) {
-        // 24-bit color
-        for (int y = 0; y < region.height(); ++y) {
-            if (cancelled.load()) {
-                XDestroyImage(ximage);
-                XCloseDisplay(display);
-                return {{}, name, QStringLiteral("已取消")};
-            }
-            
-            QRgb *scanLine = reinterpret_cast<QRgb*>(image.scanLine(y));
-            const char *xline = ximage->data + y * ximage->bytes_per_line;
-            
-            for (int x = 0; x < region.width(); ++x) {
-                const unsigned char *pixel = reinterpret_cast<const unsigned char*>(xline + x * 3);
-                scanLine[x] = qRgb(pixel[2], pixel[1], pixel[0]); // BGR to RGB
-            }
-        }
-    } else {
-        // 不支持的格式，回退到 Qt 的屏幕截图
-        XDestroyImage(ximage);
-        XCloseDisplay(display);
-        
-        // 使用 Qt 的回退方案
-        for (auto *screen : QGuiApplication::screens()) {
-            if (screen->geometry().contains(region)) {
-                QPixmap pixmap = screen->grabWindow(0, region.x() - screen->geometry().x(),
-                                                   region.y() - screen->geometry().y(),
-                                                   region.width(), region.height());
-                if (!pixmap.isNull()) {
-                    return {pixmap.toImage(), QStringLiteral("X11 (Qt fallback)"), {}};
-                }
-            }
-        }
-        return {{}, name, QStringLiteral("不支持的位深度: %1 bpp").arg(ximage->bits_per_pixel)};
+    std::unique_ptr<XImage, decltype([](XImage *image) { XDestroyImage(image); })> pixels(ximage);
+#ifdef JIETUBA_HAS_XFIXES
+    // Sample the cursor next to the screen grab, before converting the frame on the CPU.
+    std::unique_ptr<XFixesCursorImage, decltype(&XFree)> cursor(nullptr, XFree);
+    int eventBase, errorBase;
+    if (includeCursor_ && XFixesQueryExtension(display, &eventBase, &errorBase))
+        cursor.reset(XFixesGetCursorImage(display));
+#endif
+    std::array<XColor, 256> palette{};
+    const bool indexed = ximage->depth <= 8 && !ximage->red_mask && !ximage->green_mask && !ximage->blue_mask;
+    if (indexed) {
+        const int colors = 1 << ximage->depth;
+        for (int i = 0; i < colors; ++i) palette[i].pixel = i;
+        XQueryColors(display, DefaultColormap(display, DefaultScreen(display)), palette.data(), colors);
     }
-    
-    XDestroyImage(ximage);
-    
-    // 添加光标（如果需要）
-    if (includeCursor_) {
-        int xfixes_event_base, xfixes_error_base;
-        if (XFixesQueryExtension(display, &xfixes_event_base, &xfixes_error_base)) {
-            XFixesCursorImage *cursor = XFixesGetCursorImage(display);
-            if (cursor) {
-                const int cursorX = cursor->x - cursor->xhot - region.x();
-                const int cursorY = cursor->y - cursor->yhot - region.y();
-                
-                // 只在光标位于捕获区域内时绘制
-                if (cursorX > -int(cursor->width) && cursorX < region.width() &&
-                    cursorY > -int(cursor->height) && cursorY < region.height()) {
-                    
-                    QImage cursorImage(cursor->width, cursor->height, QImage::Format_ARGB32);
-                    for (unsigned int y = 0; y < cursor->height; ++y) {
-                        QRgb *line = reinterpret_cast<QRgb*>(cursorImage.scanLine(y));
-                        for (unsigned int x = 0; x < cursor->width; ++x) {
-                            line[x] = cursor->pixels[y * cursor->width + x];
-                        }
-                    }
-                    
-                    QPainter painter(&image);
-                    painter.drawImage(cursorX, cursorY, cursorImage);
-                }
-                
-                XFree(cursor);
-            }
-        }
-    }
-    
     XCloseDisplay(display);
-    
-    if (image.isNull()) {
-        return {{}, name, QStringLiteral("生成的图像无效")};
+
+    QImage image(region.size(), QImage::Format_RGB32);
+    if (image.isNull()) return {{}, name, QStringLiteral("生成的图像无效")};
+    const bool direct = ximage->bits_per_pixel == 32 && ximage->red_mask == 0xff0000 &&
+        ximage->green_mask == 0xff00 && ximage->blue_mask == 0xff &&
+        ximage->byte_order == (std::endian::native == std::endian::little ? LSBFirst : MSBFirst);
+    const auto channel = [](unsigned long pixel, unsigned long mask) {
+        if (!mask) return 0;
+        const auto shift = std::countr_zero(mask);
+        return int(((pixel & mask) >> shift) * 255ULL / (mask >> shift));
+    };
+    for (int y = 0; y < image.height(); ++y) {
+        if (cancelled.load()) return {{}, name, QStringLiteral("已取消")};
+        auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        const auto *source = reinterpret_cast<const QRgb *>(ximage->data + y * ximage->bytes_per_line);
+        for (int x = 0; x < image.width(); ++x) {
+            if (direct) line[x] = source[x] | 0xff000000;
+            else {
+                const auto pixel = XGetPixel(ximage, x, y);
+                if (indexed) {
+                    const auto &color = palette[pixel & 0xff];
+                    line[x] = qRgb(color.red >> 8, color.green >> 8, color.blue >> 8);
+                } else {
+                    line[x] = qRgb(channel(pixel, ximage->red_mask), channel(pixel, ximage->green_mask),
+                                   channel(pixel, ximage->blue_mask));
+                }
+            }
+        }
     }
-    
+
+#ifdef JIETUBA_HAS_XFIXES
+    if (cursor) {
+        const QPoint origin(cursor->x - cursor->xhot - region.x(), cursor->y - cursor->yhot - region.y());
+        if (image.rect().intersects(QRect(origin, QSize(cursor->width, cursor->height)))) {
+            QImage cursorImage(cursor->width, cursor->height, QImage::Format_ARGB32_Premultiplied);
+            if (!cursorImage.isNull()) {
+                for (int y = 0; y < cursorImage.height(); ++y) {
+                    auto *line = reinterpret_cast<QRgb *>(cursorImage.scanLine(y));
+                    for (int x = 0; x < cursorImage.width(); ++x) line[x] = cursor->pixels[y * cursor->width + x];
+                }
+                QPainter painter(&image);
+                painter.drawImage(origin, cursorImage);
+            }
+        }
+    }
+#endif
     return {image, name, {}};
 #endif
 }

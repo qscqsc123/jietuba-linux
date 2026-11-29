@@ -17,6 +17,7 @@ int main(int argc,char **argv) {
     const QStringList gesture=argc==4 ? QString::fromLocal8Bit(argv[3]).split(':') : QStringList();
     const bool altWheel=gesture.value(0)=="alt-wheel";
     const bool drag=gesture.size()==3 && gesture.first()=="drag";
+    const bool hover=gesture.value(0)=="hover";
     const auto reply=remote.call("connectToEIS",altWheel ? 3 : 2); // Test-only keyboard + pointer for Alt+wheel.
     if(reply.type()==QDBusMessage::ErrorMessage || reply.arguments().size()!=2) return 2;
     auto *ctx=ei_new_sender(nullptr); ei_configure_name(ctx,"Jietuba private input test"); 
@@ -53,12 +54,18 @@ int main(int argc,char **argv) {
         ei_device_keyboard_key(keyboard,KEY_LEFTALT,true); ei_device_frame(keyboard,ei_now(ctx)); pump();
         ei_device_scroll_discrete(motion,0,-120); ei_device_frame(motion,ei_now(ctx)); pump();
         ei_device_keyboard_key(keyboard,KEY_LEFTALT,false); ei_device_frame(keyboard,ei_now(ctx)); pump();
-    } else for(bool pressed:{true,false}) {
+    } else if (!hover) for(bool pressed:{true,false}) {
         ei_device_button_button(button,BTN_LEFT,pressed); ei_device_frame(button,ei_now(ctx)); pump();
         if(pressed && drag) {
             ei_device_pointer_motion_absolute(motion,atoi(argv[1])+gesture[1].toInt(),atoi(argv[2])+gesture[2].toInt());
             ei_device_frame(motion,ei_now(ctx)); pump();
         }
+    }
+    if (gesture.value(0) == "hold") {
+        std::puts("ready");
+        std::fflush(stdout);
+        pollfd input{STDIN_FILENO, POLLIN, 0};
+        poll(&input, 1, 6000);
     }
     if(keyboard) ei_device_unref(keyboard);
     ei_device_unref(motion);ei_device_unref(button);ei_unref(ctx); return 0;

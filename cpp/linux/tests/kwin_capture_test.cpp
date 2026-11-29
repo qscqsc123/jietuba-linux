@@ -32,17 +32,18 @@ public slots:
         ++screenCalls;
         if (screen == "denied") { sendErrorReply(QDBusError::AccessDenied, "test permission denied"); return {}; }
         if (!options.contains("hide-caller-windows") || options.value("hide-caller-windows").metaType() != QMetaType::fromType<bool>() ||
-            !options.value("native-resolution").toBool() || options.value("include-cursor").toBool()) {
+            !options.value("native-resolution").toBool() || options.value("include-cursor").metaType() != QMetaType::fromType<bool>()) {
             sendErrorReply(QDBusError::InvalidArgs, "missing or invalid capture options"); return {};
         }
         const bool includePin = !options.value("hide-caller-windows").toBool();
+        const bool includeCursor = options.value("include-cursor").toBool();
         const QSize size = QCoreApplication::arguments().contains("--serve-areas")
             ? QSize(qEnvironmentVariableIntValue("JIETUBA_TEST_OUTPUT_WIDTH"),qEnvironmentVariableIntValue("JIETUBA_TEST_OUTPUT_HEIGHT")) : QSize(512,512);
         const int fd = dup(pipe.fileDescriptor());
         if (fd < 0) { sendErrorReply(QDBusError::Failed, "dup failed"); return {}; }
         // 一组 512×512 RGBA 像素超过普通管道容量；只有客户端持续读取才能写完。
         // This RGBA payload exceeds pipe capacity and requires the client to drain it.
-        std::thread([fd, includePin, size] {
+        std::thread([fd, includePin, includeCursor, size] {
             QByteArray bytes(size.width() * size.height() * 4, 0);
             for (int i = 0; i < bytes.size(); i += 4) { bytes[i] = char(255); bytes[i + 3] = char(255); }
             // 不隐藏调用方窗口时，合成器原图中已经有贴图；客户端无需再次绘制贴图。
@@ -51,6 +52,7 @@ public slots:
                 const int offset = (y * size.width() + x) * 4;
                 bytes[offset] = 0; bytes[offset + 1] = char(255);
             }
+            if (includeCursor) bytes[bytes.size() - 3] = char(255); // Yellow cursor marker.
             qsizetype offset = 0;
             while (offset < bytes.size()) {
                 const auto n = write(fd, bytes.constData() + offset, size_t(bytes.size() - offset));

@@ -23,7 +23,7 @@ int main(int argc,char **argv) {
         const auto text=phase==0 ? QStringLiteral("test") : QStringLiteral("测试");
         if(!speech.prepare(text)) {std::fprintf(stderr,"prepare failed: %s\n",qPrintable(speech.error())); app.exit(2); return;}
         const auto voice=speech.voice(); std::printf("voice module=%s language=%s name=%s\n",qPrintable(voice.module),qPrintable(voice.language),qPrintable(voice.name));
-        if(!speech.speak(text,0)) {std::fprintf(stderr,"speak failed: %s\n",qPrintable(speech.error())); app.exit(3);}
+        if(!speech.speak(text,0,phase==0 ? -25 : 25,voice.id())) {std::fprintf(stderr,"speak failed: %s\n",qPrintable(speech.error())); app.exit(3);}
     };
     QObject::connect(&speech,&LinuxSpeechDispatcher::activeChanged,&app,[&](bool active) {
         if(active) {began=true; return;}

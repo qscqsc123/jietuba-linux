@@ -462,6 +462,16 @@ void LinuxSettings::setTranslationTarget(const QString &value) {
     if (QStringList{QStringLiteral("zh"), QStringLiteral("en"), QStringLiteral("ja"), QStringLiteral("ko")}.contains(value))
         settings_.setValue(QStringLiteral("translation/target"), value);
 }
+QString LinuxSettings::speechVoice(bool translated) const {
+    return settings_.value(translated ? "translation/speech_target_voice" : "translation/speech_source_voice").toString();
+}
+void LinuxSettings::setSpeechVoice(bool translated, const QString &value) {
+    settings_.setValue(translated ? "translation/speech_target_voice" : "translation/speech_source_voice", value);
+}
+int LinuxSettings::speechRate() const { return std::clamp(settings_.value("translation/speech_rate", 0).toInt(), -100, 100); }
+void LinuxSettings::setSpeechRate(int value) { settings_.setValue("translation/speech_rate", std::clamp(value, -100, 100)); }
+int LinuxSettings::speechVolume() const { return std::clamp(settings_.value("translation/speech_volume", 100).toInt(), 0, 100); }
+void LinuxSettings::setSpeechVolume(int value) { settings_.setValue("translation/speech_volume", std::clamp(value, 0, 100)); }
 int LinuxSettings::gifFps() const {
     const int value = settings_.value(QStringLiteral("recording/gif_fps"), 16).toInt();
     return QList<int>{5,10,16,24,30}.contains(value) ? value : 16;

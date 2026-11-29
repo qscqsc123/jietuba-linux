@@ -1,6 +1,7 @@
 #include "translation_result_window.h"
 #include "linux_settings.h"
 #include "settings_window.h"
+#include "speech_button.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -40,7 +41,10 @@ LinuxTranslationResultWindow::LinuxTranslationResultWindow(const QImage &image, 
     translated_ = new QPlainTextEdit(splitter); translated_->setPlaceholderText(QStringLiteral("译文"));
     splitter->addWidget(source_); splitter->addWidget(translated_);
     layout->addWidget(splitter, 1);
-    auto *buttons = new QHBoxLayout; buttons->addStretch();
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(speechButton(source_, status_, QStringLiteral("朗读原文"), settings_.fileName()));
+    buttons->addWidget(speechButton(translated_, status_, QStringLiteral("朗读译文"), settings_.fileName(), true));
+    buttons->addStretch();
     copyButton_ = new QPushButton(QStringLiteral("复制译文"), this); copyButton_->setEnabled(false);
     auto *close = new QPushButton(QStringLiteral("关闭"), this);
     buttons->addWidget(copyButton_); buttons->addWidget(close);

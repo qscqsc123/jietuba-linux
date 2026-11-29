@@ -62,6 +62,8 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -274,6 +276,7 @@ public:
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setRenderHint(QPainter::Antialiasing);
         setMouseTracking(true);
+        viewport()->setMouseTracking(true);
     }
     jietuba::CanvasScene *canvas = nullptr;
     std::function<void()> selectionChanged;
@@ -325,6 +328,7 @@ public:
     bool annotationWhiteboard=false;
     std::optional<QPointF> annotationPointer;
     bool withdrawing = false;
+    LinuxSelectionAssist *selectionAssist = nullptr;
     void fit() {
         if (!canvas || canvas->sceneRect().isEmpty()) return;
         if (!fullScreenCapture) { fitInView(canvas->sceneRect(), Qt::KeepAspectRatio); return; }
@@ -335,6 +339,15 @@ public:
         centerOn(canvas->sceneRect().center());
     }
 protected:
+    bool viewportEvent(QEvent *event) override {
+        if (selectionAssist && canvas && !canvas->selection_model->is_confirmed()) {
+            if (event->type() == QEvent::Enter)
+                selectionAssist->move(static_cast<QEnterEvent *>(event)->position());
+            else if (event->type() == QEvent::Leave)
+                selectionAssist->leave();
+        }
+        return QGraphicsView::viewportEvent(event);
+    }
     void paintEvent(QPaintEvent *event) override {
         if (withdrawing) {
             // 原生窗口隐藏前提交完全透明的视口，不能让关闭动画保留选区边框或标注。
@@ -380,10 +393,27 @@ protected:
             QPainterPath mask;
             mask.setFillRule(Qt::OddEvenFill);
             mask.addRect(canvas->sceneRect());
-            const auto selection = canvas->selection_model->rect();
+            auto selection = canvas->selection_model->rect();
+            const bool selecting = selectionAssist && !canvas->selection_model->is_confirmed();
+            QRectF hover;
+            if (selecting && !canvas->selection_model->is_dragging()) {
+                hover = viewportTransform().inverted().mapRect(QRectF(selectionAssist->outline()));
+                if (!hover.isEmpty()) selection = hover;
+            }
             if (!selection.isEmpty()) mask.addRect(selection);
             if (!regionCapture) p->fillPath(mask, jietuba::get_theme().mask_color());
             canvas->selection_item->render(p);
+            if (!hover.isEmpty()) {
+                QPen pen(jietuba::get_theme().theme_color(), 1);
+                pen.setCosmetic(true);
+                p->setPen(pen);
+                p->setBrush(Qt::NoBrush);
+                p->drawRect(hover);
+            }
+            if (selecting) {
+                p->resetTransform();
+                selectionAssist->paintCrosshair(*p, viewport()->size());
+            }
             p->restore();
         }
         if (editor && editor->is_editing()) {
@@ -501,7 +531,13 @@ protected:
             // Frozen captures follow the same rule: pixels of an older toolbar cannot reset the active crop.
             if ((regionCapture || fullScreenCapture) && canvas->selection_model->is_confirmed()) { e->accept(); return; }
             if (!canvas->sceneRect().contains(pos)) return;
-            start = pos;
+            start = selectionAssist ? viewportTransform().inverted().map(e->position()) : pos;
+            selectionPress_ = e->position();
+            draggedPastSnap_ = false;
+            if (selectionAssist) {
+                selectionAssist->move(selectionPress_);
+                pressSnap_ = selectionAssist->targetAt(selectionPress_);
+            }
             canvas->selection_model->deactivate();
             canvas->selection_model->activate();
             canvas->selection_model->start_dragging();
@@ -556,6 +592,7 @@ protected:
         if (!canvas) return;
         auto pos = mapToScene(e->position().toPoint());
         if (pointerChanged) pointerChanged(pos);
+        if (selectionAssist && !canvas->selection_model->is_confirmed()) selectionAssist->move(e->position());
         if (editor && editor->dragging_handle) {
             editor->drag_to(pos, e->modifiers().testFlag(Qt::ShiftModifier));
             viewport()->update();
@@ -579,6 +616,10 @@ protected:
             viewport()->update(); return;
         }
         if (canvas->selection_model->is_dragging()) {
+            if (!pressSnap_.isEmpty()) {
+                draggedPastSnap_ |= (e->position() - selectionPress_).manhattanLength() >= QApplication::startDragDistance();
+                if (!draggedPastSnap_) return;
+            }
             auto r = QRectF(start, bounded(pos, canvas->sceneRect())).normalized();
             canvas->selection_model->set_rect(r);
             viewport()->update();
@@ -624,6 +665,16 @@ protected:
             viewport()->update(); return;
         }
         if (canvas->selection_model->is_dragging()) {
+            const auto delta = (e->position() - selectionPress_).manhattanLength();
+            if (!pressSnap_.isEmpty() && !draggedPastSnap_ && delta < QApplication::startDragDistance()) {
+                auto snap = viewportTransform().inverted().mapRect(QRectF(pressSnap_)).intersected(canvas->sceneRect());
+                canvas->selection_model->set_rect(snap);
+            } else if (selectionAssist && delta > 0) {
+                const auto release = viewportTransform().inverted().map(e->position());
+                auto region = QRectF(start, bounded(release, canvas->sceneRect())).normalized();
+                canvas->selection_model->set_rect(region);
+            }
+            pressSnap_ = {};
             canvas->selection_model->stop_dragging();
             if (canvas->selection_model->is_active()) canvas->confirm_selection();
             if (selectionChanged) selectionChanged();
@@ -639,6 +690,10 @@ protected:
         } else if (pin && tool.isEmpty()) e->ignore();
         else QGraphicsView::mouseReleaseEvent(e);
     }
+private:
+    QPointF selectionPress_;
+    QRect pressSnap_;
+    bool draggedPastSnap_ = false;
 };
 
 /**
@@ -964,10 +1019,19 @@ public:
             else translateImage();
         });
     }
-    void configureFrozenOutput(QScreen *output) {
+    void configureFrozenOutput(QScreen *output, const QList<KWinWindowHit> &windows) {
         // 冻结整屏也要记录输出归属，供嵌套截图结束后校验并恢复原文档。
         // Track the frozen document's output without enabling live region recapture.
         regionOutput_=output; regionGeometry_=output->geometry();
+        if (settings_) {
+            view_->selectionAssist = new LinuxSelectionAssist(output,
+                settings_->captureFlag(LinuxSettings::CaptureFlag::Crosshair), settings_->smartSelectionMode(),
+                settings_->captureFlag(LinuxSettings::CaptureFlag::SnapAnimation), view_,
+                [view = view_] { view->viewport()->update(); }, windows);
+            connect(scene_->selection_model, &jietuba::SelectionModel::confirmed, view_, [view = view_] {
+                if (auto *assist = std::exchange(view->selectionAssist, nullptr)) assist->deleteLater();
+            });
+        }
     }
     void configureRegionCapture(QScreen *output, const QRect &logicalRegion, const QImage &image) {
         regionOutput_ = output;
@@ -1095,6 +1159,7 @@ public:
     void setEditorInput(bool active) {
         // 禁用整张截图的控件树，包括作为工具栏兄弟控件的更多菜单和样式面板。
         // Disable this screenshot's widget tree, including sibling popups and settings panels.
+        if (view_->selectionAssist) view_->selectionAssist->setActive(active);
         setEnabled(active);
         LinuxWayland::setCaptureInput(this, layerOverlay_, active);
         update(); // 提交输入区域变动，即使画面本身没改变。 / Commit the input region even if the pixels haven't changed.
@@ -2169,6 +2234,9 @@ public:
             // 先截图再框选模式：截取全屏用于框选
             // Capture-first mode: capture fullscreen for selection
             if (logicalSelection_.isEmpty() && selectors_.isEmpty()) {
+                if (freezeTimer_.isValid())
+                    qInfo().noquote() << "截图耗时（毫秒）" << screen.name << "发出请求" << frameRequestedMs_
+                                      << "收到画面" << freezeTimer_.elapsed();
                 // 按本显示器的实际像素校验，不能要求整屏后端必须提供正确的 DPR 标签。
                 // Validate this output's actual pixels; fullscreen backends may leave DPR at 1.
                 const auto pixels=linuxFullscreenFrame(image,screen.geometry.size());
@@ -2265,6 +2333,8 @@ public:
     }
     void start(const QString &action = QStringLiteral("capture"), const QString &binding = {}) {
         if (auto *modal = QApplication::activeModalWidget()) { modal->raise(); modal->activateWindow(); return; }
+        QElapsedTimer started;
+        started.start();
         if (!busy_ && overlays_.isEmpty() && longCapture_ && !recordingInProgress()) {
             if (action == "capture") stopLongCapture();
             return;
@@ -2282,7 +2352,7 @@ public:
                 if (target->isDragging()) {
                     for (auto *selector : selectors_) selector->setParked(true);
                     suspendedEditors_.append({{}, {}, std::exchange(selectors_, {}), screens_, captureAction_});
-                    captureCurrentOutput(target->screen());
+                    captureCurrentOutput(target->screen(), started);
                 } else { captureAction_ = action; target->captureCurrent(); }
             }
             return;
@@ -2303,11 +2373,19 @@ public:
         }
         screens_.clear(); images_.clear(); index_ = 0;
         captureAction_ = action;
+        freezeTimer_ = action == "record" ? QElapsedTimer() : started;
+        captureCursor_ = action != "record" && settings_.captureFlag(LinuxSettings::CaptureFlag::Cursor);
         logicalSelection_ = {};
         busy_ = true;
         syncRecordingWindows();
         const auto generation = ++generation_;
         if(settings_.captureAllScreens()) { beginOutputCapture(nullptr,generation); return; }
+        const auto outputs = QGuiApplication::screens();
+        if (outputs.size() <= 1) { beginOutputCapture(outputs.value(0), generation); return; }
+        if (!QGuiApplication::platformName().startsWith("wayland")) {
+            beginOutputCapture(QGuiApplication::screenAt(QCursor::pos()), generation);
+            return;
+        }
         const auto locate=[this,generation] {
             if(!busy_ || generation!=generation_) return;
             auto *locator=new LinuxPointerLocator(this);
@@ -2336,22 +2414,18 @@ private:
         if(screens_.isEmpty()) {fail(QStringLiteral("没有可用的显示器。"));return;}
         // 获取每个输出的原生像素后，再在各自逻辑尺寸上显示冻结选区。
         // Capture native frames for each output before displaying logical-coordinate selectors.
-        QTimer::singleShot(60,this,[this,generation]{
-            if(!busy_ || generation!=generation_) return;
-            // 独立录屏仍先选择实时区域；只有静态截图需要冻结桌面。
-            // Independent recording selects a live region; still captures freeze the desktop first.
-            if(captureAction_ == "record") beginSelection();
-            else captureForSelection();
-        });
+        if (captureAction_ == "record") beginSelection();
+        else startFrozenCapture(generation);
     }
-    void captureCurrentOutput(QScreen *screen) {
+    void captureCurrentOutput(QScreen *screen, const QElapsedTimer &started) {
         if (!screen) { fail(QStringLiteral("当前显示器已断开。")); return; }
         captureAction_ = "capture"; busy_ = true; index_ = 0; images_.clear();
+        freezeTimer_ = started;
+        captureCursor_ = settings_.captureFlag(LinuxSettings::CaptureFlag::Cursor);
         screens_ = {{screen, screen->name(), screen->geometry()}};
-        logicalSelection_ = QRect(QPoint(), screen->size());
+        logicalSelection_ = {};
         syncRecordingWindows();
-        const auto generation = ++generation_;
-        QTimer::singleShot(60, this, [this, generation] { if (busy_ && generation == generation_) captureNext(); });
+        startFrozenCapture(++generation_);
     }
     void syncEditorLevels() {
         // 最新文档在前，旧文档只显示；录制控件不属于这个截图栈。
@@ -2463,15 +2537,37 @@ private:
         screens_.clear(); images_.clear();
         restoreEditor();
     }
+    void startFrozenCapture(quint64 generation) {
+        if (windowSnapshot_) windowSnapshot_->deleteLater();
+        windowSnapshot_ = nullptr;
+        frozenWindows_.clear();
+        if (settings_.smartSelectionMode() != "off" && KWinPointerTracker::canTrack()) {
+            auto *snapshot = new KWinPointerTracker(this);
+            windowSnapshot_ = snapshot;
+            const auto complete = [this, snapshot, generation](const QList<KWinWindowHit> &windows) {
+                if (windowSnapshot_ != snapshot) return;
+                windowSnapshot_ = nullptr;
+                snapshot->deleteLater();
+                if (!busy_ || generation != generation_) return;
+                frozenWindows_ = windows;
+                if (index_ == screens_.size()) beginSelectionOnCaptured();
+            };
+            connect(snapshot, &KWinPointerTracker::windowSnapshot, this, complete);
+            QTimer::singleShot(120, snapshot, [complete] { complete({}); });
+            snapshot->takeWindowSnapshot();
+        }
+        captureForSelection();
+    }
     void captureForSelection() {
         // 先截取全屏画面用于框选
         // Capture fullscreen first for frozen selection
         if (index_ < screens_.size()) {
             const auto &output = screens_[index_];
-            router_.capture(output.name, CallerWindowPolicy::Include,
-                            captureAction_ != "record" && settings_.captureFlag(LinuxSettings::CaptureFlag::Cursor));
+            frameRequestedMs_ = freezeTimer_.isValid() ? freezeTimer_.elapsed() : 0;
+            router_.capture(output.name, CallerWindowPolicy::Include, captureCursor_);
             return;
         }
+        if (windowSnapshot_) return;
         // 所有屏幕截图完成，开始在冻结画面上框选
         // All screens captured, begin selection on frozen frames
         beginSelectionOnCaptured();
@@ -2510,7 +2606,7 @@ private:
         if (index_ < screens_.size()) {
             const auto &output=screens_[index_];
             router_.captureRegion(output.name,logicalSelection_.toRect().translated(output.geometry.topLeft()),
-                                  output.geometry,CallerWindowPolicy::Include, captureAction_ != "record" && settings_.captureFlag(LinuxSettings::CaptureFlag::Cursor));
+                                  output.geometry,CallerWindowPolicy::Include, captureAction_ != "record" && captureCursor_);
             return;
         }
         // 每个顶层窗口明确绑定对应 QScreen；Wayland 合成器负责放置全屏窗口。
@@ -2613,7 +2709,7 @@ private:
             overlay->setGifCaptureHandler([this](QScreen *screen, const QSize &pixels, const QRect &region,const QRect &logicalRegion) {
                 prepareRecording(screen, pixels, region, logicalRegion);
             });
-            if(frozen) overlay->configureFrozenOutput(screens_[i].screen);
+            if(frozen) overlay->configureFrozenOutput(screens_[i].screen, frozenWindows_);
             else overlay->configureRegionCapture(screens_[i].screen,logicalSelection_.toRect(),images_[i]);
             overlay->prepareOverlayOnScreen(screens_[i].screen);
             visualEditors_.append(overlay);
@@ -2623,6 +2719,10 @@ private:
         // Prepare every output before mapping any overlay to reduce staggered multi-screen presentation.
         syncEditorLevels();
         for (auto *overlay : overlays_) overlay->showPreparedOverlay();
+        if (frozen && freezeTimer_.isValid()) {
+            qInfo() << "截图耗时（毫秒）请求显示选区" << freezeTimer_.elapsed();
+            freezeTimer_.invalidate();
+        }
         screens_.clear(); images_.clear();
     }
     void prepareRecording(QScreen *screen, const QSize &pixels, const QRect &region, const QRect &logical) {
@@ -2710,12 +2810,16 @@ private:
     }
     QWidget *launcher_;
     LinuxSettings &settings_;
-    bool trayAvailable_ = false, busy_ = false;
+    bool trayAvailable_ = false, busy_ = false, captureCursor_ = false;
+    QElapsedTimer freezeTimer_;
+    qint64 frameRequestedMs_ = 0;
     qsizetype index_ = 0;
     quint64 generation_ = 0;
     QRectF logicalSelection_;
     QList<LinuxRegionSelector *> selectors_;
     QList<Screen> screens_;
+    QPointer<KWinPointerTracker> windowSnapshot_;
+    QList<KWinWindowHit> frozenWindows_;
     QList<QImage> images_;
     QList<CapturePreview *> overlays_;
     // 新截图完成后，按创建顺序逆序恢复编辑器或尚未提交的拖框。

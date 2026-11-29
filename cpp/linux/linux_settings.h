@@ -160,6 +160,12 @@ public:
     void setTranslationEndpoint(const QString &value);
     QString translationTarget() const;
     void setTranslationTarget(const QString &value);
+    QString speechVoice(bool translated = false) const;
+    void setSpeechVoice(bool translated, const QString &value);
+    int speechRate() const;
+    void setSpeechRate(int value);
+    int speechVolume() const;
+    void setSpeechVolume(int value);
     QSettings::Status sync();
 private:
     QSettings settings_;

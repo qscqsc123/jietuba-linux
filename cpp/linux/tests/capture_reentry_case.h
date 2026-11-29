@@ -166,13 +166,18 @@ inline int run(QApplication &app, bool virtualKWin) {
         QTest::mouseMove(target,r.topLeft()+QPoint(r.width(),r.height()));
         QTest::mouseRelease(target, Qt::LeftButton, Qt::NoModifier, r.topLeft()+QPoint(r.width(),r.height()));
     };
-    if (virtualKWin) {
-        activate();
-        if(!wait(editor)) return fail("missing frozen full-output editor");
-        auto *view=dynamic_cast<PreviewView *>(editor()->findChild<QGraphicsView *>());
-        if(!view || view->regionCapture) return fail("still capture used live region selection");
-        QTest::keyClick(view,Qt::Key_Escape);
+    if (!virtualKWin) settings.setCaptureFlag(LinuxSettings::CaptureFlag::Cursor, true);
+    activate();
+    if (!wait(editor)) return fail("missing frozen full-output editor");
+    auto *view = dynamic_cast<PreviewView *>(editor()->findChild<QGraphicsView *>());
+    if (!view || view->regionCapture) return fail("still capture used live region selection");
+    if (!virtualKWin) {
+        const auto &frame = view->canvas->background->image();
+        if (frame.pixelColor(frame.rect().bottomRight()) != QColor(Qt::yellow))
+            return fail("cursor setting did not reach fullscreen capture");
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::Cursor, false);
     }
+    QTest::keyClick(view, Qt::Key_Escape);
     record.trigger();
     if (!wait(selector)) return fail("cannot select tray recording");
     drag(recorded);

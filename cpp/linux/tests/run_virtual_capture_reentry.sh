@@ -26,6 +26,9 @@ cat >"$test_root/client" <<'EOF'
 #!/bin/sh
 # 启动的桌面服务也只连接虚拟输出和私有总线。 / Keep activated desktop helpers on the private display, too.
 dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR
+if [ -n "${JIETUBA_TEST_SCALE:-}" ]; then
+    QT_QPA_PLATFORM=wayland kscreen-doctor "output.Virtual-0.scale.$JIETUBA_TEST_SCALE" || exit 1
+fi
 QT_QPA_PLATFORM=wayland "$JIETUBA_REENTRY_BINARY" "$JIETUBA_REENTRY_MODE" --virtual-kwin
 echo "$?" >"$JIETUBA_REENTRY_RESULT"
 EOF

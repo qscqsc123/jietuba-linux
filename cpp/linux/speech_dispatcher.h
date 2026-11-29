@@ -4,7 +4,10 @@
 #include <QList>
 #include <memory>
 #include <cstddef>
-struct LinuxSpeechVoice {QString module,name,language;};
+struct LinuxSpeechVoice {
+    QString module, name, language;
+    QString id() const { return module + QChar(0x1f) + name + QChar(0x1f) + language; }
+};
 /**
  * Linux 原生朗读适配器：直接使用 Speech Dispatcher 公共客户端 API，绕开 Qt 后端
  * 对默认 locale 及 cmn/yue 语言标签的初始化限制。声音从服务实际枚举，原样传回服务。
@@ -22,8 +25,9 @@ public:
     ~LinuxSpeechDispatcher() override;
     static bool supported();
     static int chooseVoice(const QList<LinuxSpeechVoice> &voices,const QString &text);
-    bool prepare(const QString &text);
-    bool speak(const QString &text,int volume=-1);
+    QList<LinuxSpeechVoice> availableVoices();
+    bool prepare(const QString &text,const QString &voiceId={});
+    bool speak(const QString &text,int volume=-1,int rate=0,const QString &voiceId={});
     void setAutoSpawnEnabled(bool enabled);
     void stop();
     bool isSpeaking() const {return active_;}

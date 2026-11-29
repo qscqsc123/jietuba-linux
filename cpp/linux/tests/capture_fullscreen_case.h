@@ -136,8 +136,8 @@ inline int runFullscreenCaptureCase(QApplication &app) {
     // 通过私有输入设备把光标放到最后一个输出，验证未开启多屏时不会固定截主屏。
     // Move the compositor pointer to another output, then exercise single-output capture.
     auto *target=outputs.last();
-    const QRect g=target->geometry(); const double scale=target->devicePixelRatio();
-    const QPoint point=g.topLeft()+QPoint(qRound(g.width()*scale/2),qRound(g.height()*scale/2));
+    const QRect g=target->geometry();
+    const QPoint point=g.center();
     QProcess pointer; pointer.start(qEnvironmentVariable("JIETUBA_TEST_CLICK"),{QString::number(point.x()),QString::number(point.y())});
     if(!QTest::qWaitFor([&]{return pointer.state()==QProcess::NotRunning;},4000) || pointer.exitCode()!=0) return fail("test pointer injection failed");
     const auto active=QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall("org.kde.KWin","/KWin","org.kde.KWin","activeOutputName"),QDBus::Block,500);
@@ -146,6 +146,137 @@ inline int runFullscreenCaptureCase(QApplication &app) {
         return fail("pointer did not activate target output");
     }
     if(!verify(false,target)) return fail("single capture did not use pointer output");
+    auto *snapOutput = app.primaryScreen();
+    const auto movePointer = [&](const QPoint &global, const QString &gesture) {
+        QProcess input;
+        input.start(qEnvironmentVariable("JIETUBA_TEST_CLICK"),
+                    {QString::number(global.x()), QString::number(global.y()), gesture});
+        return QTest::qWaitFor([&] { return input.state() == QProcess::NotRunning; }, 4000) && input.exitCode() == 0;
+    };
+    {
+        const QRect output = snapOutput->geometry();
+        if (!movePointer(output.center(), "click")) return fail("could not activate the window snap output");
+        desktops.front()->hide();
+        QWidget leftWindow(nullptr, Qt::Window | Qt::FramelessWindowHint);
+        QWidget rightWindow(nullptr, Qt::Window | Qt::FramelessWindowHint);
+        leftWindow.setWindowTitle("Jietuba snap fixture left");
+        rightWindow.setWindowTitle("Jietuba snap fixture right");
+        const auto showFixture = [snapOutput](QWidget &window) {
+            window.setScreen(snapOutput);
+            window.resize(200, 120);
+            window.show();
+            return QTest::qWaitForWindowExposed(&window, 2000);
+        };
+        if (!showFixture(rightWindow) || !showFixture(leftWindow))
+            return fail("window snap fixtures were not exposed");
+        const auto kwinScript = [](const QString &path, const QString &interface, const QString &method, const QVariantList &args = {}) {
+            auto call = QDBusMessage::createMethodCall("org.kde.KWin", path, interface, method);
+            call.setArguments(args);
+            return QDBusConnection::sessionBus().call(call, QDBus::Block, 2000);
+        };
+        QFile placement(files.filePath("snap-fixture.js"));
+        const QByteArray source = R"JS(
+const windows = Array.from(workspace.windowList());
+workspace.activeWindow = windows.find(w => w.caption === 'Jietuba snap fixture right');
+workspace.slotWindowQuickTileRight();
+workspace.activeWindow = windows.find(w => w.caption === 'Jietuba snap fixture left');
+workspace.slotWindowQuickTileLeft();
+)JS";
+        if (!placement.open(QIODevice::WriteOnly) || placement.write(source) != source.size())
+            return fail("could not write window snap fixture script");
+        placement.close();
+        const auto loaded = kwinScript("/Scripting", "org.kde.kwin.Scripting", "loadScript", {placement.fileName()});
+        if (loaded.type() == QDBusMessage::ErrorMessage || loaded.arguments().value(0, -1).toInt() < 0)
+            return fail("could not load window snap fixture script");
+        const auto run = kwinScript("/Scripting/Script" + loaded.arguments().first().toString(), "org.kde.kwin.Script", "run");
+        if (run.type() == QDBusMessage::ErrorMessage) return fail("could not place window snap fixtures");
+        if (!QTest::qWaitFor([&] { return leftWindow.height() == output.height() && rightWindow.height() == output.height(); }, 2000))
+            return fail("window snap fixtures were not tiled");
+        const int split = output.width() / 2;
+        const QRect left(0, 0, output.width() - split, output.height());
+        const QRect right(split, 0, output.width() - split, output.height());
+        const QPoint leftPoint(0, left.center().y());
+        const QPoint rightPoint(right.right(), right.center().y());
+        if (!movePointer(output.topLeft() + leftPoint, "hover")) return fail("could not move to left window");
+        settings.setSmartSelectionMode("window");
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::Crosshair, true);
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::SnapAnimation, true);
+        CaptureSession session(desktops.front().get(), settings, false);
+        session.start();
+        QPointer<CapturePreview> editor;
+        if (!QTest::qWaitFor([&] {
+            for (auto *widget : app.topLevelWidgets())
+                if (auto *candidate = dynamic_cast<CapturePreview *>(widget); candidate && candidate->isVisible()) editor = candidate;
+            return editor || !dialogError.isEmpty();
+        }, 4000) || !editor) return fail("left/right window snap editor did not open");
+        auto *view = dynamic_cast<PreviewView *>(editor->findChild<QGraphicsView *>());
+        if (!view || !view->selectionAssist) return fail("missing left/right window snap assist");
+        for (const auto &point : {leftPoint, rightPoint, leftPoint, rightPoint}) {
+            const QRect expected = point == rightPoint ? right : left;
+            if (!movePointer(output.topLeft() + point, "hover") ||
+                !QTest::qWaitFor([&] { return view->selectionAssist->outline() == expected; }, 1000)) {
+                const QRect actual = view->selectionAssist->outline();
+                const QPoint cursor = view->viewport()->mapFromGlobal(QCursor::pos());
+                std::fprintf(stderr, "Window snap on %s at %d,%d (cursor %d,%d): expected %d,%d %dx%d, got %d,%d %dx%d\n",
+                             qPrintable(editor->screen()->name()), point.x(), point.y(), cursor.x(), cursor.y(),
+                             expected.x(), expected.y(), expected.width(), expected.height(),
+                             actual.x(), actual.y(), actual.width(), actual.height());
+                return fail("window snap did not follow pointer across the output");
+            }
+        }
+        if (!movePointer(output.topLeft() + rightPoint, "click") || editor->captureBounds() != right)
+            return fail("right-side snap did not commit the hovered window");
+        QTest::keyClick(view, Qt::Key_Escape);
+        desktops.front()->showFullScreen();
+        if (!QTest::qWaitForWindowExposed(desktops.front().get(), 2000)) return fail("desktop was not restored");
+        const double scale = double(nativeSizes.value(snapOutput->name()).width()) / output.width();
+        std::fprintf(stderr, "Fullscreen capture: left/right window snapping verified at %.2f output scale\n", scale);
+    }
+    // The primary output holds the active fullscreen fixture under KWin's window stack.
+    if (nativeSizes.value(snapOutput->name()) == snapOutput->size()) {
+        for (auto &desktop : desktops) {
+            QPixmap pointer(24, 24);
+            pointer.fill(Qt::magenta);
+            desktop->setCursor(QCursor(pointer, 0, 0));
+        }
+        const auto cursorPosition = snapOutput->geometry().topLeft() + QPoint(90, 90);
+        QProcess cursorDevice;
+        cursorDevice.start(qEnvironmentVariable("JIETUBA_TEST_CLICK"),
+                           {QString::number(cursorPosition.x()), QString::number(cursorPosition.y()), "hold"});
+        const auto closeCursorDevice = qScopeGuard([&] {
+            cursorDevice.closeWriteChannel();
+            cursorDevice.waitForFinished(1000);
+        });
+        if (!QTest::qWaitFor([&] { return cursorDevice.canReadLine(); }, 4000))
+            return fail("test cursor device did not start");
+        const auto withoutPointer = backend.capture(snapOutput->name(), cancelled).image;
+        const QPoint cursorPixel(100, 100);
+        if (withoutPointer.isNull() || withoutPointer.pixelColor(cursorPixel) == QColor(Qt::magenta))
+            return fail("KWin captured cursor pixels with the option off");
+        settings.setCaptureFlag(LinuxSettings::CaptureFlag::Cursor, true);
+        CaptureSession session(desktops.front().get(), settings, false);
+        session.start();
+        QPointer<CapturePreview> editor;
+        if (!QTest::qWaitFor([&] {
+            for (auto *widget : app.topLevelWidgets())
+                if (auto *candidate = dynamic_cast<CapturePreview *>(widget); candidate && candidate->isVisible()) editor = candidate;
+            return editor || !dialogError.isEmpty();
+        }, 4000) || !editor) return fail("window snap editor did not open");
+        auto *view = dynamic_cast<PreviewView *>(editor->findChild<QGraphicsView *>());
+        if (!view || !view->selectionAssist) return fail("missing window snap assist");
+        if (!QTest::qWaitForWindowExposed(editor, 2000)) return fail("window snap editor not exposed");
+        cursorDevice.closeWriteChannel();
+        desktops.front()->hide();
+        QTest::qWait(80);
+        if (!movePointer(snapOutput->geometry().topLeft() + QPoint(140, 130), "click"))
+            return fail("could not click the frozen window via KWin");
+        if (editor->captureBounds() != QRect(QPoint(), snapOutput->size())) return fail("KWin snapshot did not snap the crop after the live window closed");
+        const auto crop = static_cast<LinuxAnnotationCanvas *>(editor.data())->result();
+        if (crop.isNull() || crop.pixelColor(cursorPixel) != QColor(Qt::magenta))
+            return fail("the crop did not retain the frozen cursor pixels after the pointer moved");
+        std::fprintf(stderr, "Fullscreen capture: frozen window snapping and cursor pixels verified\n");
+        QTest::keyClick(view, Qt::Key_Escape);
+    }
     std::fprintf(stderr,"Fullscreen capture: native pixels, mixed scaling, pointer output and repeated cancel/copy/save verified\n");
     return 0;
 }

@@ -240,7 +240,7 @@ void LinuxQuickTranslationWindow::speak() {
 #ifdef JIETUBA_HAS_TEXT_TO_SPEECH
     if(auto *speech=findChild<QTextToSpeech *>(); speech && (speech->state()==QTextToSpeech::Speaking || speech->state()==QTextToSpeech::Paused)) {speech->stop(); return;}
 #endif
-    if(dispatcher_ && dispatcher_->speak(input_->toPlainText())) {if(!client_.isWorking()) setStatus({}); return;}
+    if(dispatcher_ && dispatcher_->speak(input_->toPlainText(), settings_.speechVolume(), settings_.speechRate(), settings_.speechVoice())) {if(!client_.isWorking()) setStatus({}); return;}
 
 #ifdef JIETUBA_HAS_TEXT_TO_SPEECH
     auto *speech=findChild<QTextToSpeech *>();
@@ -276,6 +276,8 @@ void LinuxQuickTranslationWindow::speak() {
         connect(speech,&QTextToSpeech::stateChanged,this,[this] {refreshSpeechState();});
     }
     if(!client_.isWorking()) setStatus({});
+    speech->setRate(settings_.speechRate() / 100.0);
+    speech->setVolume(settings_.speechVolume() / 100.0);
     speech->say(input_->toPlainText());
 #else
     speechUnavailable(dispatcher_ ? dispatcher_->error() : QStringLiteral("此构建未启用可用语音后端。"));

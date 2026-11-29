@@ -1,4 +1,5 @@
 #include "ocr_result_window.h"
+#include "speech_button.h"
 #include "tesseract_ocr.h"
 #include "ppocr_wrapper.h"
 #include <QApplication>
@@ -27,6 +28,7 @@ LinuxOcrResultWindow::LinuxOcrResultWindow(const QImage &image, QWidget *parent,
     layout->addWidget(text_, 1);
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
+    buttons->addWidget(speechButton(text_, status_, QStringLiteral("朗读文字")));
     copy_ = new QPushButton(QStringLiteral("复制文字"), this);
     copy_->setEnabled(false);
     buttons->addWidget(copy_);

@@ -6,6 +6,8 @@
 #include "global_shortcut.h"
 #include "shortcut_bindings.h"
 #include "shortcuts_page.h"
+#include "speech_dispatcher.h"
+#include "translation_client.h"
 #include "core/theme.h"
 #include "core/i18n.h"
 #include "core/resource_manager.h"
@@ -15,6 +17,7 @@
 #include "ui/fluent_lite/navigation.h"
 #include "ui/fluent_lite/buttons.h"
 #include "ui/fluent_lite/inputs.h"
+#include "ui/fluent_lite/labels.h"
 #include <QComboBox>
 #include <QInputDialog>
 #include <QKeySequenceEdit>
@@ -27,6 +30,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -37,6 +42,7 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <initializer_list>
+#include <utility>
 
 namespace {
 QString settingsText(const char *source) {
@@ -200,8 +206,8 @@ void LinuxSettingsWindow::buildPages() {
         connect(box,&QComboBox::currentIndexChanged,this,[this,box,setter]{ (settings_.*setter)(box->currentData().toString()); persist(); });
     };
     auto *assist=group(QStringLiteral("截图辅助"));
-    toggle(assist,I::Camera,"包含鼠标指针","请求采集后端把鼠标指针绘入截图。",F::Cursor);
-    toggle(assist,I::Layout,"全屏十字线","框选时显示横向与纵向定位线。",F::Crosshair);
+    toggle(assist,I::Camera,"包含鼠标指针","将按下截图键时的鼠标指针绘入截图，之后移动指针不会改变图片。",F::Cursor);
+    toggle(assist,I::Layout,"全屏十字线","冻结画面上框选时，定位线跟随当前鼠标位置。",F::Crosshair);
     auto *automatic=group(QStringLiteral("自动保存"));
     toggle(automatic,I::Save,"截图完成时自动保存","确认复制时，另将图片写入保存文件夹。",F::AutoSave);
     toggle(automatic,I::Pin,"创建贴图时自动保存","创建贴图时将图片写入保存文件夹。",F::SavePin);
@@ -504,6 +510,29 @@ void LinuxSettingsWindow::buildPages() {
     connect(youdaoSecret, &QLineEdit::editingFinished, this, [this, youdaoSecret] { settings_.setYoudaoAppSecret(youdaoSecret->text()); persist(); });
     connect(endpoint, &QLineEdit::editingFinished, this, [this, endpoint] { settings_.setTranslationEndpoint(endpoint->text()); persist(); });
     connect(target, &QComboBox::currentIndexChanged, this, [this, target] { settings_.setTranslationTarget(target->currentData().toString()); persist(); });
+    const auto testDescription = QStringLiteral("向当前服务发送固定样例 Hello, world!，并显示译文或错误。");
+    auto *testCard = card(translationGroup, jietuba::FluentIcon::Application, QStringLiteral("测试 API 连接"), testDescription);
+    testCard->contentLabel->setObjectName(QStringLiteral("translationConnectionStatus"));
+    testCard->contentLabel->setTextFormat(Qt::PlainText);
+    auto *testButton = new jietuba::PushButton(QStringLiteral("测试连接"), testCard);
+    testButton->setObjectName(QStringLiteral("testTranslationConnection"));
+    testCard->addControl(testButton);
+    auto *testClient = new LinuxTranslationClient(testCard);
+    connect(testButton, &QPushButton::clicked, this, [=] {
+        testButton->setEnabled(false);
+        provider->setEnabled(false);
+        testCard->setContent(QStringLiteral("正在测试…"));
+        const LinuxTranslationConfig config{provider->currentData().toString(), key->text(), endpoint->text(),
+            target->currentData().toString(), googleKey->text(), youdaoId->text(), youdaoSecret->text()};
+        testClient->translate(QStringLiteral("Hello, world!"), config);
+    });
+    connect(testClient, &LinuxTranslationClient::finished, this, [=](const LinuxTranslationResult &result) {
+        testButton->setEnabled(true);
+        provider->setEnabled(true);
+        testCard->setContent(result.error.isEmpty() ? QStringLiteral("✓ %1").arg(result.text)
+                                                   : QStringLiteral("✗ %1").arg(result.error));
+    });
+    connect(provider, &QComboBox::currentIndexChanged, this, [=] { testCard->setContent(testDescription); });
     translation->addWidget(translationGroup);
     
     auto *translationOptions = new jietuba::SettingCardGroup(QStringLiteral("翻译选项"), translation->parentWidget());
@@ -524,11 +553,68 @@ void LinuxSettingsWindow::buildPages() {
     });
     translation->addWidget(translationOptions);
     
-    pendingGroup(translation, QStringLiteral("朗读"), {
-        {jietuba::FluentIcon::Language, "原文与译文语音", "选择文本朗读语音。"},
-        {jietuba::FluentIcon::StopWatch, "语速", "调整朗读速度。"},
-        {jietuba::FluentIcon::FontSize, "音量", "调整朗读音量。"},
+    auto *speechGroup = new jietuba::SettingCardGroup(QStringLiteral("朗读"), translation->parentWidget());
+    QList<jietuba::ComboBox *> voiceBoxes;
+    for (const bool translated : {false, true}) {
+        auto *row = card(speechGroup, jietuba::FluentIcon::Language,
+                         translated ? QStringLiteral("译文语音") : QStringLiteral("原文语音"), QStringLiteral("自动匹配文字语言，或选择已安装的语音。"));
+        auto *voice = new jietuba::ComboBox(row);
+        voice->setObjectName(translated ? QStringLiteral("translationTargetVoice") : QStringLiteral("translationSourceVoice"));
+        voice->setMaximumWidth(jietuba::SettingCard::CONTROL_COLUMN_MAX);
+        voice->addItem(QStringLiteral("自动选择"), QString());
+        const auto current = settings_.speechVoice(translated);
+        if (!current.isEmpty()) {
+            voice->addItem(current.section(QChar(0x1f), 1, 1), current);
+            voice->setCurrentIndex(1);
+        }
+        row->addControl(voice);
+        voiceBoxes.append(voice);
+        connect(voice, &QComboBox::currentIndexChanged, this, [this, voice, translated] {
+            settings_.setSpeechVoice(translated, voice->currentData().toString()); persist();
+        });
+    }
+    auto *voiceService = card(speechGroup, jietuba::FluentIcon::Application, QStringLiteral("系统语音"), QStringLiteral("加载系统中的语音供选择。"));
+    auto *loadVoices = new jietuba::PushButton(QStringLiteral("加载语音"), voiceService);
+    voiceService->addControl(loadVoices);
+    using VoiceResult = std::pair<QList<LinuxSpeechVoice>, QString>;
+    auto *voiceQuery = new QFutureWatcher<VoiceResult>(voiceService);
+    connect(loadVoices, &QPushButton::clicked, this, [=] {
+        loadVoices->setEnabled(false);
+        voiceService->setContent(QStringLiteral("正在加载系统语音…"));
+        voiceQuery->setFuture(QtConcurrent::run([] {
+            LinuxSpeechDispatcher service;
+            auto voices = service.availableVoices();
+            return VoiceResult{std::move(voices), service.error()};
+        }));
     });
+    connect(voiceQuery, &QFutureWatcher<VoiceResult>::finished, this, [=] {
+        loadVoices->setEnabled(true);
+        const auto [voices, error] = voiceQuery->result();
+        if (voices.isEmpty()) { voiceService->setContent(error); return; }
+        for (auto *box : voiceBoxes) {
+            const QSignalBlocker blocker(box);
+            const auto preferred = box->currentData().toString();
+            box->clear();
+            box->addItem(QStringLiteral("自动选择"), QString());
+            for (const auto &voice : voices)
+                box->addItem(QStringLiteral("%1 · %2 (%3)").arg(voice.name, voice.language, voice.module), voice.id());
+            if (!preferred.isEmpty() && box->findData(preferred) < 0)
+                box->addItem(QStringLiteral("%1（当前不可用）").arg(preferred.section(QChar(0x1f), 1, 1)), preferred);
+            box->setCurrentIndex(qMax(0, box->findData(preferred)));
+        }
+        voiceService->setContent(QStringLiteral("已加载 %1 种语音。").arg(voices.size()));
+    });
+    auto *rateCard = card(speechGroup, jietuba::FluentIcon::StopWatch, QStringLiteral("语速"), QStringLiteral("0 为标准语速，负值减慢，正值加快。"));
+    auto *rate = new jietuba::SpinBox(rateCard);
+    rate->setObjectName(QStringLiteral("translationSpeechRate"));
+    rate->setRange(-100, 100); rate->setValue(settings_.speechRate()); rateCard->addControl(rate);
+    connect(rate, &QSpinBox::valueChanged, this, [this](int value) { settings_.setSpeechRate(value); persist(); });
+    auto *volumeCard = card(speechGroup, jietuba::FluentIcon::FontSize, QStringLiteral("音量"), QStringLiteral("调整朗读音量。"));
+    auto *volume = new jietuba::SpinBox(volumeCard);
+    volume->setObjectName(QStringLiteral("translationSpeechVolume"));
+    volume->setRange(0, 100); volume->setSuffix(QStringLiteral("%")); volume->setValue(settings_.speechVolume()); volumeCard->addControl(volume);
+    connect(volume, &QSpinBox::valueChanged, this, [this](int value) { settings_.setSpeechVolume(value); persist(); });
+    translation->addWidget(speechGroup);
     translation->addStretch();
     auto *appearance = addPage(QStringLiteral("appearance"), settingsText("Appearance"), jietuba::FluentIcon::Palette);
     auto *appearanceGroup = new jietuba::SettingCardGroup(QStringLiteral("应用外观"), appearance->parentWidget());

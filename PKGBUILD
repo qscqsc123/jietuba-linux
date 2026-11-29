@@ -18,6 +18,8 @@ depends=(
     'libx11'
     'libxfixes'
     'libxrandr'
+    'speech-dispatcher'
+    'espeak-ng'
     'tesseract'
     'tesseract-data-eng'
     'tesseract-data-chi_sim'
@@ -35,7 +37,6 @@ makedepends=(
 optdepends=(
     'layer-shell-qt: Wayland layer-shell support for pins'
     'qt6-speech: Text-to-speech support'
-    'speech-dispatcher: Alternative TTS backend'
     'at-spi2-core: Smart element detection'
 )
 provides=('jietuba-linux' 'jietuba-linux-ppocr')
