@@ -1,6 +1,6 @@
 # Maintainer: qscqsc123 <wy56752466@gmail.com>
 pkgname=jietuba-linux-git
-pkgver=r613.a29ed9a
+pkgver=r615.a0a914a
 pkgrel=1
 pkgdesc="Screenshot, annotation, OCR, pin, and recording tool (Linux port)"
 arch=('x86_64' 'aarch64')
