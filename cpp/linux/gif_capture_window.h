@@ -15,6 +15,7 @@
 class LinuxAnnotationCanvas;
 class QComboBox;
 class QDialog;
+class QFileDialog;
 class QLabel;
 class QPushButton;
 class QMenu;
@@ -49,7 +50,9 @@ public:
     void setDrawingState(const QString &tool,bool canUndo,bool canRedo,bool available);
     QString recordingMode() const {return format_;}
     jietuba::RecordingOptions videoOptions() const {return videoOptions_;}
-    void showRecordingResult(const QString &path);
+    void showRecordingResult(bool mp4);
+    void showParkedResult(bool parked);
+    void setSavedResult(const QString &path);
     void showRecordingControls();
     void setResultPlaying(bool playing);
     void setResultMessage(const QString &text,const QString &detail={});
@@ -71,6 +74,8 @@ signals:
     void resultCopyRequested();
     void resultSaveRequested();
     void resultRerecordRequested();
+    void resultParkRequested();
+    void resultRestoreRequested();
 protected:
     void paintEvent(QPaintEvent *) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -90,17 +95,18 @@ private:
     QLabel *trayHint_ = nullptr;
     bool drawingAvailable_=false,busy_=false;
     QPointer<QMenu> delayMenu_;
-    std::optional<QPoint> dragPosition_;
+    std::optional<QPointF> dragPosition_;
     int delay_ = 0;
     bool popupBelow_ = true;
     bool trayOnly_ = false;
     QString format_;
     jietuba::RecordingOptions videoOptions_;
     QPushButton *audio_=nullptr,*cursor_=nullptr,*videoSettings_=nullptr;
-    QWidget *controlsContainer_=nullptr,*resultContainer_=nullptr;
+    QWidget *controlsContainer_=nullptr,*resultContainer_=nullptr,*parkedContainer_=nullptr;
     QLabel *resultLabel_=nullptr;
     QPushButton *resultPlay_=nullptr;
-    QPushButton *resultSave_=nullptr;
+    QPushButton *resultFolder_=nullptr;
+    bool resultSaved_ = false;
     QHBoxLayout *controlsLayout_=nullptr;
     QPointer<QDialog> videoDialog_;
 };
@@ -114,8 +120,8 @@ private:
  * 画笔、形状、文字、橡皮擦、样式面板和撤销栈复用截图画布，只导出图层到录制帧。
  * 使用真实时间戳并扣除暂停时间；停止丢弃仍在途的采集，等待已接收的帧写完。
  * layer-shell 控件/边框严格在选区外；全屏或缺少协议时改用托盘控制，避免录入自己。
- * GIF/MP4 停止后均自动保存，中央偏下同时显示静止首帧和完成工具栏；复制/打开文件夹后关闭。
- * MP4 复用同一无损帧仓库，音频 EOS 和图像写盘均排空后编码 H.264/AAC；视频自动保存。
+ * GIF/MP4 停止后显示缓存首帧，选择保存或复制时才编码。
+ * MP4 预览同步播放原始音频，导出时编码 H.264/AAC。
  * 现阶段两种格式均限制 60 秒、2 GiB/3600 帧缓存，避免长时间 PNG 录制耗尽磁盘。
  *
  * Coordinates fixed-region recording, analogous to Windows GifRecordWindow and
@@ -125,11 +131,8 @@ private:
  * Area sessions reuse exact logical bounds without a second crop; failures preserve their original diagnostics.
  * Moving invalidates old-location requests while preserving annotation coordinates. Shared annotation tools,
  * panels and undo history render into frames without including editor handles or recording controls.
- * Layer-shell controls stay outside the crop; full-screen/unsupported desktops
- * use tray controls. Both formats save automatically and show the same saved-file
- * result toolbar and a paused first frame below screen center. Copy/folder actions close the session.
- * No Windows input hooks or capture APIs are used.
- * MP4 joins drained frame/audio jobs before H.264/AAC export and automatic save.
+ * Both formats open a paused source-frame preview after frame and audio jobs drain.
+ * Saving or copying starts encoding, and a parked preview retains its source cache.
  * Both formats currently cap recording at 60 seconds and frame storage at 2 GiB/3600 frames.
  */
 class LinuxGifCaptureWindow final : public QObject {
@@ -144,6 +147,7 @@ public:
     void toggle();
     void stop();
     void cancel();
+    void restorePreview();
     QWidget *controlWindow() const { return overlay_ ? overlay_.data() : fallback_.data(); }
     bool isCapturing() const { return state_ == State::Countdown || state_ == State::Recording || state_ == State::Paused; }
     void setScreenshotActive(bool active);
@@ -158,11 +162,12 @@ signals:
     // 托盘两个动作的文字使用实际录制格式；空文字隐藏对应动作。
     // Both tray labels use the active recording format; empty hides the action.
     void controlsChanged(const QString &toggleAction, const QString &stopAction);
+    void previewParkedChanged(bool parked);
     void frameCaptured(const QSize &nativeSize);
 private slots:
     void acceptFrame(const QImage &image);
 private:
-    enum class State { Ready, Countdown, Recording, Paused, Finishing, Preview };
+    enum class State { Ready, Countdown, Recording, Paused, Finishing, Preview, Exporting, Closed };
     void begin();
     void beginCapture();
     void capture();
@@ -171,20 +176,25 @@ private:
     void failCapture(const QString &reason);
     void synchronizeDrawing();
     void finishRecording();
-    void showFinishingProgress(const QString &message, int percent);
-    void hideFinishingProgress();
-    void showRecordingResult(const QString &path);
+    void showExportProgress(const QString &message, int percent);
+    void hideExportProgress();
+    void showRecordingResult();
     void toggleResultPreview();
     void createResultPreview();
+    void layoutResultPreview();
+    void setPreviewParked(bool parked);
     void positionRecordingControls();
-    void exportTrimmedGif(bool copy);
-    void copyRecording(const QString &path, bool includeFileUrl);
-    void finishTrimExport(const QString &error);
+    void chooseSavePath();
+    void exportRecording(const QString &path = {});
+    void finishExport(const QString &path, const QString &error = {});
+    void copyRecording(const QString &path);
+    QString suggestedFileName() const;
     bool eventFilter(QObject *watched, QEvent *event) override;
     qint64 elapsed() const;
     QPointer<QScreen> screen_;
     QSize nativeSize_;
     QRect region_, screenGeometry_, logicalRegion_;
+    const bool captureArea_;
     CaptureRequest captureRequest_;
     QString captureError_; // 具体采集错误必须优先于“空录制”提示 / Preserve the actual capture failure over a generic empty-recording message.
     QString output_;
@@ -199,17 +209,18 @@ private:
     CaptureRouter router_;
     LinuxGifFrames frames_;
     QPointer<QWidget> overlay_, fallback_;
-    QPointer<QFrame> finishingProgress_;
+    QPointer<QFrame> exportProgress_;
     QPointer<LinuxRecordingResultPreview> preview_;
+    QPointer<QFileDialog> saveDialog_;
     LinuxGifToolbar *toolbar_ = nullptr;
     QPointer<LinuxAnnotationCanvas> drawing_;
-    bool movingRegion_=false;
+    std::optional<QRect> dragRegion_;
     bool screenshotActive_ = false;
+    bool previewParked_ = false;
     LinuxRecordingAudio audioRecorder_;
     LinuxFileManager fileManager_;
     bool recordingMp4_=false,framesReady_=false,audioReady_=false;
     QString audioPath_,resultPath_;
     std::unique_ptr<QTemporaryDir> clipboardExport_;
-    bool exportingTrim_ = false;
     jietuba::RecordingOptions recordingVideoOptions_;
 };

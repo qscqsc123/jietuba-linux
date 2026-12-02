@@ -50,6 +50,14 @@ inline int run(QApplication &app, bool virtualKWin) {
     settings.setGifDelay(0); settings.setSaveDirectory(files.path()); settings.setRecordingMode("mp4");
     auto video = settings.videoOptions(); video.hardware = video.system_audio = false; video.fps = 12;
     settings.setVideoOptions(video);
+    const auto nativeClick=[](QPoint pt,const QString &gesture=QString()) {
+        QProcess driver;
+        driver.setProcessChannelMode(QProcess::ForwardedChannels);
+        QStringList args{QString::number(pt.x()),QString::number(pt.y())};
+        if (!gesture.isEmpty()) args.append(gesture);
+        driver.start(qEnvironmentVariable("JIETUBA_TEST_CLICK"),args);
+        return QTest::qWaitFor([&] { return driver.state()==QProcess::NotRunning; },4000) && driver.exitCode()==0;
+    };
     QWidget desktop;
     desktop.setStyleSheet("background: #27648a"); desktop.showFullScreen();
     if (virtualKWin) {
@@ -73,14 +81,6 @@ inline int run(QApplication &app, bool virtualKWin) {
         QPushButton beneath(&desktop); beneath.setObjectName("underlyingButton"); beneath.setStyleSheet("background:#27648a; border:none");
         beneath.setGeometry(QRect(desktop.mapFromGlobal(sample.center())-QPoint(25,15),QSize(50,30))); beneath.show();
         QSignalSpy clicked(&beneath,&QAbstractButton::clicked);
-        const auto nativeClick=[](QPoint pt,const QString &gesture=QString()){
-            QProcess driver;
-            driver.setProcessChannelMode(QProcess::ForwardedChannels);
-            QStringList args{QString::number(pt.x()),QString::number(pt.y())};
-            if(!gesture.isEmpty()) args.append(gesture);
-            driver.start(qEnvironmentVariable("JIETUBA_TEST_CLICK"),args);
-            return QTest::qWaitFor([&]{return driver.state()==QProcess::NotRunning;},4000) && driver.exitCode()==0;
-        };
         if(!nativeClick(sample.center()) || !QTest::qWaitFor([&]{return clicked.count()==1;},1500)) return fail("test input driver could not click desktop button");
         clicked.clear();
         QPointer<LinuxPinWindow> pin=new LinuxPinWindow(red,settings);
@@ -139,7 +139,11 @@ inline int run(QApplication &app, bool virtualKWin) {
         std::fprintf(stderr,"Virtual KWin pin: native Alt wheel, edge resize, toolbar cleanup, pass-through and export verified\n");
     }
     QSystemTrayIcon tray;
-    QAction record, toggle, stop;
+    QMenu trayMenu;
+    auto &record = *trayMenu.addAction(QStringLiteral("录屏"));
+    auto &toggle = *trayMenu.addAction(QString());
+    auto &stop = *trayMenu.addAction(QString());
+    tray.setContextMenu(&trayMenu);
     CaptureSession session(&desktop, settings, true);
     session.bindRecordingTray(&tray, &record, &toggle, &stop);
     // 测 Portal 已分发的动作以及 Qt 直接送到独占层的组合键，两条入口不可误停录屏。
@@ -188,6 +192,16 @@ inline int run(QApplication &app, bool virtualKWin) {
     toggle.trigger();
     if (!wait([&] { return outerFrames.count() >= 2; }) || record.isVisible() || !stop.isVisible())
         return fail("MP4 not capturing frames or incorrect running tray menu");
+    if (virtualKWin && LinuxWayland::supportsLayerShell()) {
+        auto *surface = outer->controlWindow();
+        auto *grip = surface->findChild<QLabel *>("gifMoveHandle");
+        const auto initial = outer->logicalCaptureRegion();
+        const auto gripPosition = [&] { return app.primaryScreen()->geometry().topLeft() + grip->mapTo(surface, grip->rect().center()); };
+        if (!grip || !nativeClick(gripPosition(), "drag:100:0") || outer->logicalCaptureRegion() != initial.translated(100, 0)
+            || !nativeClick(gripPosition(), "drag:-100:0") || outer->logicalCaptureRegion() != initial)
+            return fail("native drag did not move the active recording crop by 100 logical pixels");
+        std::fprintf(stderr, "Virtual KWin recording: native 100-pixel drag verified\n");
+    }
     toggle.trigger();
     if (record.isVisible() || !toggle.text().contains(QStringLiteral("继续"))) return fail("incorrect paused tray menu");
     toggle.trigger();
@@ -265,10 +279,31 @@ inline int run(QApplication &app, bool virtualKWin) {
     if (!wait([&] { return inner->controlWindow()->findChild<LinuxRecordingResultPreview *>() != nullptr; })
         || !record.isVisible() || stop.isVisible()) return fail("stopping last recorder did not restore idle tray");
     const QDir dir(files.path());
-    const auto mp4 = dir.entryList({"*.mp4"}), gif = dir.entryList({"*.gif"});
-    if (mp4.size() != 1 || gif.size() != 1) return fail("missing saved independent recordings");
-    QFile movie(dir.filePath(mp4.first()));
-    if (!movie.open(QIODevice::ReadOnly) || !movie.read(16).contains("ftyp") || QImage(dir.filePath(gif.first())).isNull())
+    if (!dir.entryList({"*.mp4", "*.gif"}, QDir::Files).isEmpty()) return fail("stopping recordings unexpectedly encoded them");
+    auto *outerBar = outer->controlWindow()->findChild<LinuxGifToolbar *>();
+    auto *innerBar = inner->controlWindow()->findChild<LinuxGifToolbar *>();
+    auto *pending = trayMenu.findChild<QMenu *>();
+    outerBar->findChild<QPushButton *>("recordingResultMinimize")->click();
+    innerBar->findChild<QPushButton *>("recordingResultMinimize")->click();
+    if (!pending || !pending->menuAction()->isVisible() || pending->actions().size() != 2
+        || outer->controlWindow()->isVisible() || inner->controlWindow()->isVisible()) return fail("parked recordings missing from tray");
+    const auto save = [&](LinuxGifToolbar *bar, const QString &path) {
+        bar->findChild<QPushButton *>("recordingResultSave")->click();
+        auto *dialog = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        if (!dialog) return false;
+        dialog->selectFile(path);
+        QMetaObject::invokeMethod(dialog, "accept");
+        return wait([&] { return QFileInfo::exists(path) && bar->isVisible(); });
+    };
+    const auto mp4 = dir.filePath("outer.mp4"), gif = dir.filePath("inner.gif");
+    pending->actions().first()->trigger();
+    if (!save(outerBar, mp4)) return fail("could not restore and save MP4 independently");
+    outer->cancel();
+    if (pending->actions().size() != 1) return fail("restoring MP4 removed another pending recording");
+    pending->actions().first()->trigger();
+    if (pending->menuAction()->isVisible() || !save(innerBar, gif)) return fail("could not restore and save GIF independently");
+    QFile movie(mp4);
+    if (!movie.open(QIODevice::ReadOnly) || !movie.read(16).contains("ftyp") || QImage(gif).isNull())
         return fail("invalid MP4/GIF results");
     inner->cancel();
     if (!wait([&] { return !inner && editor() == parent; }) || !error.isEmpty()) return fail("child close did not restore parked editor");

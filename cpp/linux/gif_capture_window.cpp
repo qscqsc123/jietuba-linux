@@ -10,7 +10,6 @@
 #include "ui/wait_bar.h"
 #include <QApplication>
 #include <QClipboard>
-#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDateTime>
 #include <QDebug>
@@ -28,6 +27,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QStyle>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWindow>
@@ -37,10 +37,17 @@
 #include <QUuid>
 
 namespace {
+class RecordingClipboardData final : public QMimeData {
+public:
+    explicit RecordingClipboardData(std::unique_ptr<QTemporaryDir> directory) : directory_(std::move(directory)) {}
+private:
+    std::unique_ptr<QTemporaryDir> directory_;
+};
+
 QPushButton *iconButton(QWidget *parent, const char *name, const QString &tip) {
     auto *button = new QPushButton(parent);
     using M = jietuba::RecordToolbarMetrics;
-    button->setIcon(jietuba::svg_icon(QString::fromUtf8(name), jietuba::scaled(M::ICON)));
+    if (*name) button->setIcon(jietuba::svg_icon(QString::fromUtf8(name), jietuba::scaled(M::ICON)));
     button->setToolTip(tip); button->setAccessibleName(tip); button->setFixedSize(jietuba::scaled(M::BUTTON_WIDTH), jietuba::scaled(M::BUTTON_HEIGHT));
     button->setIconSize(QSize(jietuba::scaled(M::ICON), jietuba::scaled(M::ICON)));
     return button;
@@ -68,15 +75,15 @@ public:
         refreshMask();
         qApp->installEventFilter(this);
     }
-    void setRegion(QWidget *toolbar,const QRect &region) {
+    void setRegion(QWidget *toolbar, const QRect &region, const QRect &bar, bool outline) {
+        const QRect oldOutline = showCropOutline ? crop.adjusted(-5,-5,5,5) : QRect();
         crop=region;
-        // 工具栏只按选区避让规则跟随；移动按钮控制的是采集区域，不是任意拖动工具栏。
-        // The grip moves the capture rectangle; toolbar placement follows the region's avoidance rules.
-        const QRect next=LinuxGifToolbar::position(size(),crop,toolbar->size());
-        if(!next.isEmpty()) controls=next;
-        toolbar->move(controls.topLeft());
+        showCropOutline=outline;
+        controls=bar;
+        toolbar->setGeometry(controls);
         if(canvas) canvas->setGeometry(crop);
-        refreshMask(); update();
+        refreshMask();
+        update(QRegion(oldOutline) | (outline ? QRegion(crop.adjusted(-5,-5,5,5)) : QRegion()));
     }
     void refreshMask() {
         QRegion input;
@@ -201,20 +208,34 @@ LinuxGifToolbar::LinuxGifToolbar(LinuxSettings &settings, QWidget *parent) : QWi
     // Use capture-toolbar icon metrics and hover hints for a compact result row.
     resultContainer_=new QWidget(this); resultContainer_->setObjectName("videoResultControls");
     auto *results=new QHBoxLayout(resultContainer_); results->setContentsMargins(jietuba::scaled(M::MARGIN),inset,jietuba::scaled(M::MARGIN),inset); results->setSpacing(jietuba::scaled(M::SPACING));
-    resultLabel_=new QLabel(QStringLiteral("视频已保存"),resultContainer_); results->addWidget(resultLabel_);
+    resultLabel_=new QLabel(resultContainer_); results->addWidget(resultLabel_);
     const std::pair<const char *,void(LinuxGifToolbar::*)()> actions[]={{"播放预览",&LinuxGifToolbar::resultPlayRequested},
         {"打开文件夹",&LinuxGifToolbar::resultFolderRequested},{"复制文件",&LinuxGifToolbar::resultCopyRequested},{"重新录制",&LinuxGifToolbar::resultRerecordRequested}};
     const char *resultIcons[]={"播放预览.svg","fluent_icons/Folder.svg","复制.svg","重新录制.svg"};
     for(int i=0;i<4;++i) {auto *button=iconButton(resultContainer_,resultIcons[i],QString::fromUtf8(actions[i].first)); button->setObjectName(QStringLiteral("videoResult_%1").arg(i));
         if(i==0) resultPlay_=button;
+        if(i==1) resultFolder_=button;
         results->addWidget(button); connect(button,&QPushButton::clicked,this,actions[i].second);}
-    resultSave_ = iconButton(resultContainer_, "下载.svg", QStringLiteral("另存保留区间…"));
-    resultSave_->setObjectName("gifSaveTrim");
-    results->insertWidget(3, resultSave_);
-    connect(resultSave_, &QPushButton::clicked, this, &LinuxGifToolbar::resultSaveRequested);
+    auto *save = iconButton(resultContainer_, "保存.svg", QStringLiteral("保存录制…"));
+    save->setObjectName("recordingResultSave");
+    results->insertWidget(3, save);
+    connect(save, &QPushButton::clicked, this, &LinuxGifToolbar::resultSaveRequested);
+    auto *park = iconButton(resultContainer_, "", QStringLiteral("最小化预览，稍后处理"));
+    park->setIcon(style()->standardIcon(QStyle::SP_TitleBarMinButton));
+    park->setObjectName("recordingResultMinimize");
+    results->addWidget(park);
+    connect(park, &QPushButton::clicked, this, &LinuxGifToolbar::resultParkRequested);
     auto *resultClose=iconButton(resultContainer_,"结束截图.svg",QStringLiteral("关闭")); resultClose->setObjectName("recordingResultClose"); results->addWidget(resultClose);
     connect(resultClose,&QPushButton::clicked,this,&LinuxGifToolbar::closeRequested);
     outer->addWidget(resultContainer_); resultContainer_->hide();
+    parkedContainer_ = new QWidget(this);
+    auto *parked = new QHBoxLayout(parkedContainer_);
+    parked->setContentsMargins(jietuba::scaled(M::MARGIN), inset, jietuba::scaled(M::MARGIN), inset);
+    auto *restore = new QPushButton(QStringLiteral("恢复录屏预览"), parkedContainer_);
+    restore->setObjectName("recordingResultRestore");
+    parked->addWidget(restore);
+    connect(restore, &QPushButton::clicked, this, &LinuxGifToolbar::resultRestoreRequested);
+    outer->addWidget(parkedContainer_); parkedContainer_->hide();
     refreshOptions();
     setState(QStringLiteral("00:00"), false, false, false);
 }
@@ -234,7 +255,7 @@ void LinuxGifToolbar::setState(const QString &time, bool recording, bool paused,
     else if(recording && delayMenu_) delayMenu_->close();
     record_->setEnabled(!busy); pause_->setEnabled(recording && !busy);
     record_->setIcon(jietuba::svg_icon(QString::fromUtf8(recording ? "结束录制.svg" : "开始录制.svg"), 24));
-    record_->setToolTip(recording ? QStringLiteral("停止录制并自动保存") : trayOnly_ ? trayHint_->toolTip() : QStringLiteral("开始录制（最长 60 秒）"));
+    record_->setToolTip(recording ? QStringLiteral("停止录制并预览") : trayOnly_ ? trayHint_->toolTip() : QStringLiteral("开始录制（最长 60 秒）"));
     pause_->setIcon(jietuba::svg_icon(QString::fromUtf8(paused ? "重开录制.svg" : recording ? "暂停录制.svg" : "暂停不可.svg"), 24));
     pause_->setToolTip(paused ? QStringLiteral("继续录制") : QStringLiteral("暂停录制"));
 }
@@ -277,12 +298,22 @@ void LinuxGifToolbar::showVideoSettings() {
         dialog->adjustSize(); dialog->move(QPoint(std::max(0,(host->width()-dialog->width())/2),std::max(0,(host->height()-dialog->height())/2))); dialog->show(); dialog->raise();
     } else dialog->open();
 }
-void LinuxGifToolbar::showRecordingResult(const QString &path) {
-    controlsContainer_->hide(); resultLabel_->setToolTip(path);
-    const bool gif = path.endsWith(".gif", Qt::CaseInsensitive);
-    resultSave_->setVisible(gif);
-    resultLabel_->setText(gif ? QStringLiteral("GIF 已保存") : QStringLiteral("MP4 已保存"));
-    setResultPlaying(false); resultContainer_->show(); adjustSize();
+void LinuxGifToolbar::showRecordingResult(bool mp4) {
+    controlsContainer_->hide();
+    setResultMessage(mp4 ? QStringLiteral("MP4 待保存") : QStringLiteral("GIF 待保存"));
+    setSavedResult({});
+    setResultPlaying(false);
+    showParkedResult(false);
+}
+void LinuxGifToolbar::showParkedResult(bool parked) {
+    resultContainer_->setVisible(!parked);
+    parkedContainer_->setVisible(parked);
+    adjustSize();
+}
+void LinuxGifToolbar::setSavedResult(const QString &path) {
+    resultSaved_ = !path.isEmpty();
+    resultFolder_->setEnabled(resultSaved_);
+    if (resultSaved_) setResultMessage(QStringLiteral("已保存"), path);
 }
 void LinuxGifToolbar::setResultPlaying(bool playing) {
     const QString hint=playing ? QStringLiteral("暂停预览") : QStringLiteral("播放预览");
@@ -292,8 +323,9 @@ void LinuxGifToolbar::setResultPlaying(bool playing) {
 void LinuxGifToolbar::setResultMessage(const QString &text,const QString &detail) {resultLabel_->setText(text); resultLabel_->setToolTip(detail);}
 void LinuxGifToolbar::setResultBusy(bool busy) {
     for (auto *button : resultContainer_->findChildren<QPushButton *>()) button->setEnabled(!busy);
+    resultFolder_->setEnabled(!busy && resultSaved_);
 }
-void LinuxGifToolbar::showRecordingControls() {resultContainer_->hide(); controlsContainer_->show(); refreshOptions();}
+void LinuxGifToolbar::showRecordingControls() {resultContainer_->hide(); parkedContainer_->hide(); controlsContainer_->show(); refreshOptions();}
 void LinuxGifToolbar::setDrawingState(const QString &tool,bool canUndo,bool canRedo,bool available) {
     drawingAvailable_=available;
     for(auto it=tools_.begin();it!=tools_.end();++it) {it.value()->setChecked(it.key()==tool); it.value()->setEnabled(available && !busy_);}
@@ -327,14 +359,25 @@ bool LinuxGifToolbar::eventFilter(QObject *watched, QEvent *event) {
     if (watched == moveHandle_ && moveHandle_->isEnabled()) {
         if (event->type() == QEvent::MouseButtonPress) {
             auto *mouse = static_cast<QMouseEvent *>(event);
-            if (mouse->button() == Qt::LeftButton) {dragPosition_ = mouse->globalPosition().toPoint(); emit moveStarted();}
+            if (mouse->button() == Qt::LeftButton) {
+                dragPosition_ = moveHandle_->mapTo(window(), mouse->position());
+                emit moveStarted();
+            }
             return true;
         }
         if (event->type() == QEvent::MouseMove && dragPosition_) {
-            const QPoint next = static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
-            const QPoint delta = next - *dragPosition_; dragPosition_ = next; emit moveRequested(delta); return true;
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            const QPointF next = moveHandle_->mapTo(window(), mouse->position());
+            emit moveRequested((next - *dragPosition_).toPoint());
+            return true;
         }
-        if (event->type() == QEvent::MouseButtonRelease && dragPosition_) { dragPosition_.reset(); emit moveFinished(); return true; }
+        if (dragPosition_ && (event->type() == QEvent::UngrabMouse
+            || (event->type() == QEvent::MouseButtonRelease
+                && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton))) {
+            dragPosition_.reset();
+            emit moveFinished();
+            return true;
+        }
     }
     return QWidget::eventFilter(watched,event);
 }
@@ -357,7 +400,9 @@ QRect LinuxGifToolbar::position(const QSize &screen, const QRect &selection, con
 LinuxGifCaptureWindow::LinuxGifCaptureWindow(QScreen *screen, const QSize &nativeSize, const QRect &region,
     LinuxSettings &settings, bool trayAvailable, QObject *parent,const QRect &logicalRegion,CaptureRequest request)
     : QObject(parent), screen_(screen), nativeSize_(nativeSize), region_(region), screenGeometry_(screen->geometry()),
-      logicalRegion_(logicalRegion),captureRequest_(std::move(request)),
+      logicalRegion_(logicalRegion.isEmpty()
+          ? LinuxScrollCaptureOverlay::selectionInLogicalPixels(screenGeometry_.size(),nativeSize_,region_) : logicalRegion),
+      captureArea_(!logicalRegion.isEmpty()),captureRequest_(std::move(request)),
       output_(screen->name()), settings_(settings), trayAvailable_(trayAvailable) {
     router_.setLogSuccessfulCaptures(false);
     frameTimer_.setSingleShot(true); frameTimer_.setTimerType(Qt::PreciseTimer);
@@ -372,22 +417,9 @@ LinuxGifCaptureWindow::LinuxGifCaptureWindow(QScreen *screen, const QSize &nativ
     connect(&frames_,&LinuxGifFrames::ready,this,[this] {
         framesReady_=true; finishRecording();
     });
-    connect(&frames_, &LinuxGifFrames::exported, this, [this](const QString &path) {
-        if (state_ == State::Finishing) showRecordingResult(path);
-        else if (exportingTrim_) {
-            const bool copy = bool(clipboardExport_);
-            finishTrimExport({});
-            if (copy) {
-                copyRecording(path, false);
-                clipboardExport_.reset();
-            } else {
-                cancel();
-            }
-        }
-    });
+    connect(&frames_, &LinuxGifFrames::exported, this, [this](const QString &path) { finishExport(path); });
     connect(&frames_, &LinuxGifFrames::exportProgress, this, [this](const QString &text, int percent) {
-        if (state_ == State::Finishing) showFinishingProgress(text, percent);
-        else if (exportingTrim_) toolbar_->setResultMessage(text);
+        if (state_ == State::Exporting) showExportProgress(text, percent);
     });
     connect(&audioRecorder_,&LinuxRecordingAudio::finished,this,[this](const QString &path) {audioReady_=true; audioPath_=path; finishRecording();});
     connect(&audioRecorder_,&LinuxRecordingAudio::failed,this,[this](const QString &reason) {
@@ -397,12 +429,8 @@ LinuxGifCaptureWindow::LinuxGifCaptureWindow(QScreen *screen, const QSize &nativ
     });
     connect(&frames_, &LinuxGifFrames::failed, this, [this](const QString &reason) {
         if (state_ == State::Recording || state_ == State::Paused) failCapture(reason);
-        else if (state_ == State::Finishing) {
-            hideFinishingProgress();
-            QMessageBox::warning(nullptr, QStringLiteral("录制失败"), reason);
-            cancel();
-        }
-        else if (exportingTrim_) finishTrimExport(reason);
+        else if (state_ == State::Finishing) captureError_ = reason;
+        else if (state_ == State::Exporting) finishExport({}, reason);
     });
     countdownTimer_.setInterval(1000);
     connect(&countdownTimer_, &QTimer::timeout, this, [this] {
@@ -417,11 +445,11 @@ LinuxGifCaptureWindow::LinuxGifCaptureWindow(QScreen *screen, const QSize &nativ
         // A layout notification only invalidates this recording if its output geometry actually changed.
         if (geometry == screenGeometry_) return;
         if (state_ == State::Recording || state_ == State::Paused) failCapture(QStringLiteral("显示器配置已改变，录制已停止。"));
-        else if (state_ != State::Preview && state_ != State::Finishing) cancel();
+        else if (state_ == State::Ready || state_ == State::Countdown) cancel();
     });
     connect(screen, &QObject::destroyed, this, [this] {
         if (state_ == State::Recording || state_ == State::Paused) failCapture(QStringLiteral("录制显示器已断开。"));
-        else if (state_ != State::Preview && state_ != State::Finishing) cancel();
+        else if (state_ == State::Ready || state_ == State::Countdown) cancel();
     });
     qApp->installEventFilter(this);
 }
@@ -431,7 +459,7 @@ void LinuxGifCaptureWindow::acceptFrame(const QImage &image) {
     // 暂停/恢复改变代数：先丢弃旧请求，再校验新会话尺寸，不能把迟到帧当作当前帧报错。
     // Drop invalidated requests before validating current geometry; pause/resume must not admit stale frames.
     if (requestEpoch_!=epoch_) { frameTimer_.start(0); return; }
-    const bool area=!logicalRegion_.isEmpty();
+    const bool area=captureArea_;
     const QSize expected=area ? region_.size() : nativeSize_;
     if (!screen_ || screen_->geometry()!=screenGeometry_ || image.isNull() || image.size()!=expected) {
         failCapture(QStringLiteral("采集返回 %1 × %2 像素，预期 %3 × %4；请重新框选录制。")
@@ -459,24 +487,26 @@ LinuxGifCaptureWindow::~LinuxGifCaptureWindow() {
     if(drawing_) {drawing_->recordingChanged={}; delete drawing_.data();}
     if(auto *surface=dynamic_cast<RecordingSurface *>(overlay_.data())) surface->canvas=nullptr;
     if (preview_) { preview_->disconnect(this); delete preview_; }
+    if (saveDialog_) { saveDialog_->disconnect(this); delete saveDialog_; }
     delete overlay_; delete fallback_;
 }
 void LinuxGifCaptureWindow::setScreenshotActive(bool active) {
     if (screenshotActive_ == active) return;
     screenshotActive_ = active;
+    if (active && preview_) preview_->pausePlayback();
     updateControlWindowVisibility();
 }
 void LinuxGifCaptureWindow::updateControlWindowVisibility() {
     if (auto *window = controlWindow()) {
-        // 录制中始终保留工具栏；内层编辑期间只延后弹出外层完成预览，避免抢焦点。
-        // Keep live recording controls mapped; defer only finishing/result windows over a nested editor.
-        window->setVisible(!screenshotActive_ || (state_ != State::Finishing && state_ != State::Preview));
+        const bool liveControls = state_ == State::Ready || isCapturing();
+        window->setVisible(state_ != State::Finishing && state_ != State::Closed && !saveDialog_
+                           && !(previewParked_ && trayAvailable_)
+                   && (!screenshotActive_ || liveControls));
     }
 }
 void LinuxGifCaptureWindow::showControls() {
     if (!screen_ || nativeSize_.isEmpty() || region_.isEmpty() || !QRect(QPoint(),nativeSize_).contains(region_)) { cancel(); return; }
-    const QRect selection = logicalRegion_.isEmpty()
-        ? LinuxScrollCaptureOverlay::selectionInLogicalPixels(screenGeometry_.size(),nativeSize_,region_) : logicalRegion_;
+    const QRect selection = logicalCaptureRegion();
     toolbar_ = new LinuxGifToolbar(settings_); toolbar_->adjustSize();
     const bool wayland=QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
     const bool canPlace = !wayland || LinuxWayland::supportsLayerShell();
@@ -542,7 +572,7 @@ void LinuxGifCaptureWindow::showControls() {
     });
     connect(toolbar_,&LinuxGifToolbar::resultPlayRequested,this,&LinuxGifCaptureWindow::toggleResultPreview);
     connect(toolbar_,&LinuxGifToolbar::resultFolderRequested,this,[this] {
-        if(fileManager_.isOpening()) return;
+        if (state_ != State::Preview || resultPath_.isEmpty() || fileManager_.isOpening()) return;
         toolbar_->setResultBusy(true); fileManager_.reveal(resultPath_);
     });
     // 必须等桌面服务确认或系统打开器成功退出，再撤掉位于最上层的预览。
@@ -550,104 +580,123 @@ void LinuxGifCaptureWindow::showControls() {
     connect(&fileManager_,&LinuxFileManager::opened,this,&LinuxGifCaptureWindow::cancel);
     connect(&fileManager_,&LinuxFileManager::failed,this,[this](const QString &reason) {
         toolbar_->setResultBusy(false); toolbar_->setResultMessage(QStringLiteral("打开文件夹失败"),reason);
+        layoutResultPreview();
         qWarning().noquote()<<reason;
     });
-    connect(toolbar_,&LinuxGifToolbar::resultCopyRequested,this,[this] {
-        if (recordingMp4_ || !preview_) { copyRecording(resultPath_, true); return; }
-        const auto [first, last] = preview_->trimRange();
-        if (last < 0 || (first == 0 && last == frames_.frames().size() - 1)) copyRecording(resultPath_, true);
-        else exportTrimmedGif(true);
-    });
-    connect(toolbar_, &LinuxGifToolbar::resultSaveRequested, this, [this] { exportTrimmedGif(false); });
+    connect(toolbar_, &LinuxGifToolbar::resultCopyRequested, this, [this] { exportRecording(); });
+    connect(toolbar_, &LinuxGifToolbar::resultSaveRequested, this, &LinuxGifCaptureWindow::chooseSavePath);
     connect(toolbar_,&LinuxGifToolbar::resultRerecordRequested,this,&LinuxGifCaptureWindow::rerecord);
+    connect(toolbar_, &LinuxGifToolbar::resultParkRequested, this, [this] { setPreviewParked(true); });
+    connect(toolbar_, &LinuxGifToolbar::resultRestoreRequested, this, &LinuxGifCaptureWindow::restorePreview);
     updateControls();
 }
 void LinuxGifCaptureWindow::positionRecordingControls() {
     auto *surface = static_cast<RecordingSurface *>(overlay_.data());
     const auto selection = logicalCaptureRegion();
-    auto size = toolbar_->sizeHint();
-    const auto outside = LinuxGifToolbar::position(surface->size(), selection, size);
-    if (outside.isEmpty()) {
-        // 全屏没有外侧空间，完整工具条放在底部，绘图画布仍可用。
-        // Keep the full toolbar and drawing canvas available at the bottom during full-screen recording.
+    const auto size = toolbar_->sizeHint();
+    auto controls = LinuxGifToolbar::position(surface->size(), selection, size);
+    if (controls.isEmpty()) {
         const auto available = screen_ ? screen_->availableGeometry().translated(-screenGeometry_.topLeft()) : surface->rect();
-        surface->controls = QRect(QPoint(available.center().x() - size.width()/2,
-                                         std::max(available.top(), available.bottom() - size.height() - 15)), size);
-        toolbar_->setGeometry(surface->controls);
-        toolbar_->setPopupBelow(false);
-        surface->showCropOutline = false;
-        surface->refreshMask();
-        surface->update();
-    } else {
-        surface->showCropOutline = true;
-        toolbar_->resize(size);
-        surface->setRegion(toolbar_, selection);
-        toolbar_->setPopupBelow(outside.top() > selection.bottom());
+        controls = QRect(QPoint(available.center().x() - size.width()/2,
+                                std::max(available.top(), available.bottom() - size.height() - 15)), size);
     }
+    surface->setRegion(toolbar_, selection, controls, selection != surface->rect());
+    toolbar_->setPopupBelow(controls.top() > selection.bottom());
     if (drawing_) drawing_->layoutRecordingPanels();
 }
-void LinuxGifCaptureWindow::copyRecording(const QString &path, bool includeFileUrl) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) { toolbar_->setResultMessage(QStringLiteral("复制失败：文件不可读")); return; }
-    const auto bytes = file.readAll();
-    if (file.error() != QFileDevice::NoError || bytes.isEmpty()) { toolbar_->setResultMessage(QStringLiteral("读取文件失败")); return; }
-    auto *mime = new QMimeData;
-    // 剪辑复制只保留动画数据；不提供指向即将删除的临时文件的链接。
-    // A trimmed copy owns its GIF bytes and never advertises a temporary file URL.
+void LinuxGifCaptureWindow::copyRecording(const QString &path) {
+    QByteArray bytes;
+    {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) bytes = file.readAll();
+        if (file.error() != QFileDevice::NoError) bytes.clear();
+    }
+    if (bytes.isEmpty()) {
+        clipboardExport_.reset();
+        toolbar_->setResultMessage(QStringLiteral("无法读取剪贴板文件"));
+        return;
+    }
+    const auto [first, last] = preview_->trimRange();
+    const bool includeFileUrl = recordingMp4_ || (first == 0 && last == frames_.frames().size() - 1);
+    // Keep any advertised file alive for as long as the clipboard owns it.
+    auto *mime = new RecordingClipboardData(includeFileUrl ? std::move(clipboardExport_) : nullptr);
+    clipboardExport_.reset();
     if (includeFileUrl) mime->setUrls({QUrl::fromLocalFile(path)});
     mime->setData(recordingMp4_ ? QStringLiteral("video/mp4") : QStringLiteral("image/gif"), bytes);
     QApplication::clipboard()->setMimeData(mime);
     cancel();
 }
 
-void LinuxGifCaptureWindow::exportTrimmedGif(bool copy) {
-    if (state_ != State::Preview || recordingMp4_ || !preview_ || exportingTrim_) return;
-    const auto [first, last] = preview_->trimRange();
-    if (last < first) return;
+QString LinuxGifCaptureWindow::suggestedFileName() const {
+    return QStringLiteral("录屏_%1_%2.%3").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz"),
+        QUuid::createUuid().toString(QUuid::Id128).left(8), recordingMp4_ ? QStringLiteral("mp4") : QStringLiteral("gif"));
+}
+
+void LinuxGifCaptureWindow::chooseSavePath() {
+    if (state_ != State::Preview || previewParked_ || saveDialog_) return;
+    QDir directory(resultPath_.isEmpty() ? settings_.saveDirectory() : QFileInfo(resultPath_).absolutePath());
+    if (!directory.mkpath(".")) {
+        toolbar_->setResultMessage(QStringLiteral("无法创建保存目录"), directory.absolutePath());
+        layoutResultPreview();
+        return;
+    }
     preview_->pausePlayback();
-    QString path;
-    if (copy) {
+    auto *dialog = new QFileDialog(nullptr, QStringLiteral("保存录屏"), directory.absolutePath(),
+        recordingMp4_ ? QStringLiteral("MP4 视频 (*.mp4)") : QStringLiteral("GIF 动画 (*.gif)"));
+    dialog->setObjectName(QStringLiteral("recordingSaveDialog"));
+    dialog->setAttribute(Qt::WA_QuitOnClose, false);
+    dialog->setWindowModality(Qt::ApplicationModal);
+    dialog->setAcceptMode(QFileDialog::AcceptSave);
+    dialog->setDefaultSuffix(recordingMp4_ ? QStringLiteral("mp4") : QStringLiteral("gif"));
+    dialog->selectFile(suggestedFileName());
+    saveDialog_ = dialog;
+    updateControlWindowVisibility();
+    connect(dialog, &QFileDialog::finished, this, [this, dialog](int result) {
+        const QString path = result == QDialog::Accepted ? dialog->selectedFiles().value(0) : QString();
+        saveDialog_ = nullptr;
+        dialog->deleteLater();
+        if (path.isEmpty()) updateControlWindowVisibility();
+        else exportRecording(path);
+    });
+    dialog->show();
+}
+
+void LinuxGifCaptureWindow::exportRecording(const QString &path) {
+    if (state_ != State::Preview || !preview_ || previewParked_ || saveDialog_) return;
+    QString destination = path;
+    if (destination.isEmpty()) {
         clipboardExport_ = std::make_unique<QTemporaryDir>();
         if (!clipboardExport_->isValid()) {
             clipboardExport_.reset();
             toolbar_->setResultMessage(QStringLiteral("无法创建剪贴板临时文件"));
+            layoutResultPreview();
             return;
         }
-        path = clipboardExport_->filePath("trim.gif");
-    } else {
-        const QFileInfo original(resultPath_);
-        QFileDialog dialog(preview_, QStringLiteral("另存 GIF"), original.absolutePath(), QStringLiteral("GIF 动画 (*.gif)"));
-        dialog.setAcceptMode(QFileDialog::AcceptSave);
-        dialog.setDefaultSuffix("gif");
-        dialog.selectFile(original.completeBaseName() + QStringLiteral("_剪辑.gif"));
-        if (dialog.exec() != QDialog::Accepted) return;
-        path = dialog.selectedFiles().value(0);
-        const QFileInfo destination(path);
-        if (destination.absoluteFilePath() == original.absoluteFilePath()
-            || (!destination.canonicalFilePath().isEmpty() && destination.canonicalFilePath() == original.canonicalFilePath())) {
-            toolbar_->setResultMessage(QStringLiteral("请选择新文件名，保留原录制"));
-            return;
-        }
+        destination = clipboardExport_->filePath(suggestedFileName());
     }
-    exportingTrim_ = true;
-    toolbar_->setResultBusy(true);
-    preview_->setEnabled(false);
-    // 从原始无损帧按闭区间重新编码，保留每帧时长，不二次量化已保存的 GIF。
-    // Encode the inclusive interval from the original frames, retaining timing and avoiding double quantization.
-    if (!frames_.exportGif(path, first, last) && exportingTrim_)
-        finishTrimExport(QStringLiteral("无法导出所选区间"));
+    preview_->pausePlayback();
+    state_ = State::Exporting;
+    const auto [first, last] = preview_->trimRange();
+    const bool started = recordingMp4_ ? frames_.exportMp4(destination, recordingVideoOptions_, audioPath_)
+        : frames_.exportGif(destination, first, last);
+    if (!started) finishExport({}, QStringLiteral("无法启动录屏编码。"));
 }
 
-void LinuxGifCaptureWindow::finishTrimExport(const QString &error) {
-    exportingTrim_ = false;
-    toolbar_->setResultBusy(false);
-    if (preview_) preview_->setEnabled(true);
+void LinuxGifCaptureWindow::finishExport(const QString &path, const QString &error) {
+    if (state_ != State::Exporting) return;
+    hideExportProgress();
+    state_ = State::Preview;
     if (!error.isEmpty()) {
         clipboardExport_.reset();
-        toolbar_->setResultMessage(QStringLiteral("GIF 导出失败"), error);
+        toolbar_->setResultMessage(QStringLiteral("导出失败"), error);
+    } else if (clipboardExport_) {
+        copyRecording(path);
+        if (state_ == State::Closed) return;
     } else {
-        toolbar_->setResultMessage(QStringLiteral("GIF 已保存"), resultPath_);
+        resultPath_ = path;
+        toolbar_->setSavedResult(path);
     }
+    layoutResultPreview();
 }
 void LinuxGifCaptureWindow::synchronizeDrawing() {
     if(!toolbar_) return;
@@ -665,36 +714,31 @@ void LinuxGifCaptureWindow::synchronizeDrawing() {
     }
 }
 QRect LinuxGifCaptureWindow::logicalCaptureRegion() const {
-    return logicalRegion_.isEmpty() ? LinuxScrollCaptureOverlay::selectionInLogicalPixels(screenGeometry_.size(),nativeSize_,region_) : logicalRegion_;
+    return logicalRegion_;
 }
 void LinuxGifCaptureWindow::beginRegionMove() {
     if(state_!=State::Ready && state_!=State::Recording && state_!=State::Paused) return;
-    movingRegion_=true; ++epoch_; frameTimer_.stop();
+    dragRegion_=logicalRegion_; ++epoch_; frameTimer_.stop();
     if(drawing_) drawing_->activateRecordingTool("cursor");
 }
 void LinuxGifCaptureWindow::moveRegion(const QPoint &delta) {
-    if(!movingRegion_ || !screen_ || delta.isNull()) return;
-    const QRect old=logicalCaptureRegion();
-    QRect next=old.translated(delta);
+    if(!dragRegion_ || !screen_) return;
+    QRect next=dragRegion_->translated(delta);
     next.moveLeft(std::clamp(next.x(),0,std::max(0,screenGeometry_.width()-next.width())));
     next.moveTop(std::clamp(next.y(),0,std::max(0,screenGeometry_.height()-next.height())));
-    if(next==old) return;
-    if (overlay_ && LinuxGifToolbar::position(overlay_->size(), next, toolbar_->size()).isEmpty()) return;
+    if(next==logicalRegion_) return;
     // 录制尺寸不变，只移动原点；nativeSize_ 是选区首帧的缩放坐标系，不能改用 Qt 整数 DPR。
     // Keep frame dimensions fixed and move the origin in the first frame's native coordinate system.
     const QPoint native(qRound(double(next.x())*nativeSize_.width()/screenGeometry_.width()),
                         qRound(double(next.y())*nativeSize_.height()/screenGeometry_.height()));
     region_.moveTo(std::clamp(native.x(),0,std::max(0,nativeSize_.width()-region_.width())),
                    std::clamp(native.y(),0,std::max(0,nativeSize_.height()-region_.height())));
-    if(!logicalRegion_.isEmpty()) logicalRegion_=next;
-    if(auto *surface=dynamic_cast<RecordingSurface *>(overlay_.data())) {
-        surface->setRegion(toolbar_,next); toolbar_->setPopupBelow(surface->controls.top()>next.bottom());
-        if(drawing_) drawing_->layoutRecordingPanels();
-    }
+    logicalRegion_=next;
+    if(overlay_) positionRecordingControls();
 }
 void LinuxGifCaptureWindow::endRegionMove() {
-    if(!movingRegion_) return;
-    movingRegion_=false;
+    if(!dragRegion_) return;
+    dragRegion_.reset();
     if(state_==State::Recording && !pending_) capture();
 }
 qint64 LinuxGifCaptureWindow::elapsed() const {
@@ -708,7 +752,7 @@ void LinuxGifCaptureWindow::begin() {
             LinuxGifFrames::ffmpegPath().isEmpty() ? QStringLiteral("请先安装发行版提供的 FFmpeg（ffmpeg 软件包）。") : QStringLiteral("无法创建录制缓存目录。"));
         return;
     }
-    movingRegion_=false;
+    dragRegion_.reset();
     recordingMp4_=toolbar_->recordingMode()=="mp4"; recordingVideoOptions_=toolbar_->videoOptions();
     audioPath_.clear(); framesReady_=false; audioReady_=!recordingMp4_ || !recordingVideoOptions_.system_audio;
     state_ = State::Countdown; countdown_ = toolbar_->delay(); updateControls();
@@ -726,12 +770,12 @@ void LinuxGifCaptureWindow::beginCapture() {
     });
 }
 void LinuxGifCaptureWindow::capture() {
-    if (state_ != State::Recording || pending_ || movingRegion_) return;
+    if (state_ != State::Recording || pending_ || dragRegion_) return;
     if (!screen_ || screen_->geometry() != screenGeometry_) { failCapture(QStringLiteral("显示器配置已改变。")); return; }
     if (elapsed() >= 60000) { stop(); return; }
     pending_ = true; requestEpoch_ = epoch_; requestTime_ = elapsed(); lastRequest_ = clock_.elapsed();
     if(captureRequest_) captureRequest_();
-    else if(!logicalRegion_.isEmpty())
+    else if(captureArea_)
         router_.captureRegion(output_,logicalRegion_.translated(screenGeometry_.topLeft()),screenGeometry_,CallerWindowPolicy::Include,recordingMp4_ && recordingVideoOptions_.cursor);
     else router_.capture(output_,CallerWindowPolicy::Include,recordingMp4_ && recordingVideoOptions_.cursor);
 }
@@ -751,28 +795,29 @@ void LinuxGifCaptureWindow::toggle() {
 }
 void LinuxGifCaptureWindow::stop() {
     if (state_ == State::Countdown) { cancel(); return; }
-    if (state_ != State::Recording && state_ != State::Paused) {
-        if (preview_) { preview_->show(); preview_->raise(); }
-        return;
-    }
-    const qint64 duration = elapsed(); state_ = State::Finishing; movingRegion_=false; ++epoch_;
+    if (state_ != State::Recording && state_ != State::Paused) return;
+    const qint64 duration = elapsed(); state_ = State::Finishing; dragRegion_.reset(); ++epoch_;
     frameTimer_.stop(); uiTimer_.stop(); router_.stop();
+    updateControlWindowVisibility();
     if (drawing_) {
         drawing_->activateRecordingTool(QStringLiteral("cursor"));
         drawing_->hide();
     }
+    if (auto *surface = static_cast<RecordingSurface *>(overlay_.data())) {
+        surface->showCropOutline = false;
+        surface->update();
+    }
     updateControls();
-    showFinishingProgress(audioReady_ ? QStringLiteral("正在整理录制帧…") : QStringLiteral("正在整理录制帧和音频…"), -1);
     if(recordingMp4_ && recordingVideoOptions_.system_audio) audioRecorder_.finish();
     frames_.finish(duration);
 }
 void LinuxGifCaptureWindow::cancel() {
-    // 导出期间关闭预览时由预览的交互约束负责阻止误删；退出应用仍会清理资源。
-    // Preview guards closing during export; application shutdown still owns cleanup.
-    if (frames_.exporting()) return;
-    hideFinishingProgress();
+    if (state_ == State::Exporting || state_ == State::Closed) return;
+    state_ = State::Closed;
     audioRecorder_.cancel();
-    state_ = State::Finishing; movingRegion_=false; ++epoch_; frameTimer_.stop(); uiTimer_.stop(); countdownTimer_.stop(); router_.stop();
+    dragRegion_.reset(); ++epoch_; frameTimer_.stop(); uiTimer_.stop(); countdownTimer_.stop(); router_.stop();
+    if (saveDialog_) saveDialog_->close();
+    if (preview_) preview_->pausePlayback();
     if (overlay_) overlay_->hide(); if (fallback_) fallback_->hide(); if (preview_) preview_->hide();
     emit controlsChanged({}, {}); deleteLater();
 }
@@ -783,40 +828,24 @@ void LinuxGifCaptureWindow::failCapture(const QString &reason) {
     // Finalization reports the error once, after writes drain; stop may synchronously finish an empty recording.
 }
 void LinuxGifCaptureWindow::finishRecording() {
-    if(state_!=State::Finishing || !framesReady_ || !audioReady_ || frames_.exporting()) return;
+    if(state_!=State::Finishing || !framesReady_ || !audioReady_) return;
     if(frames_.frames().isEmpty()) {
-        hideFinishingProgress();
         QMessageBox::warning(nullptr,QStringLiteral("录屏"),captureError_.isEmpty() ? QStringLiteral("没有录到画面，请重新开始录制。") : captureError_);
         cancel(); return;
     }
-    QDir output(settings_.saveDirectory());
-    if (!output.mkpath(".")) {
-        hideFinishingProgress();
-        QMessageBox::warning(nullptr, QStringLiteral("录屏"), QStringLiteral("无法创建录制保存目录。"));
-        cancel();
-        return;
-    }
-    // GIF 与 MP4 只在编码器分流，保存、文件名和完成入口完全一致，不再弹 GIF 二级确认。
-    // Only encoding branches by format; naming, saving and completion are shared without a GIF confirmation.
-    const auto name=QStringLiteral("录屏_%1_%2.%3").arg(QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz"),
-        QUuid::createUuid().toString(QUuid::Id128).left(8),recordingMp4_ ? QStringLiteral("mp4") : QStringLiteral("gif"));
-    const bool started=recordingMp4_ ? frames_.exportMp4(output.filePath(name),recordingVideoOptions_,audioPath_)
-        : frames_.exportGif(output.filePath(name),0,int(frames_.frames().size())-1);
-    if(!started) cancel();
+    showRecordingResult();
 }
-void LinuxGifCaptureWindow::showFinishingProgress(const QString &message, int percent) {
+void LinuxGifCaptureWindow::showExportProgress(const QString &message, int percent) {
     auto *host = overlay_ ? overlay_.data() : fallback_.data();
     if (!host) return;
     const QString text = percent < 0 ? message : QStringLiteral("%1 %2%").arg(message).arg(percent);
-    if (!finishingProgress_) {
-        // 复用原版 WaitBar；先停止采集再显示，以免把进度面板录进视频。
-        // Reuse the original WaitBar, shown only after capture has stopped.
+    if (!exportProgress_) {
         auto *panel = new QFrame(host);
-        finishingProgress_ = panel;
-        panel->setObjectName("recordingFinishingProgress");
+        exportProgress_ = panel;
+        panel->setObjectName("recordingExportProgress");
         panel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        panel->setStyleSheet(QStringLiteral("QFrame#recordingFinishingProgress { background: #20252c; border: 1px solid #465365; border-radius: 10px; }"
-                                           "QFrame#recordingFinishingProgress QLabel { color: #f1f5f9; background: transparent; border: none; }"));
+        panel->setStyleSheet(QStringLiteral("QFrame#recordingExportProgress { background: #20252c; border: 1px solid #465365; border-radius: 10px; }"
+                                           "QFrame#recordingExportProgress QLabel { color: #f1f5f9; background: transparent; border: none; }"));
         auto *layout = new QVBoxLayout(panel);
         layout->setContentsMargins(14, 9, 14, 11);
         layout->setSpacing(6);
@@ -828,83 +857,95 @@ void LinuxGifCaptureWindow::showFinishingProgress(const QString &message, int pe
         bar->setAccessibleName(QStringLiteral("录制处理进度"));
         layout->addWidget(bar, 0, Qt::AlignHCenter);
 
+        if (preview_) preview_->hide();
         toolbar_->hide();
-        if (drawing_) drawing_->hide();
         panel->adjustSize();
+        constexpr int bottomMargin = 23 + 80;
         if (overlay_) {
-            auto *surface = static_cast<RecordingSurface *>(host);
-            surface->showCropOutline = false;
-            surface->drawingActive = false;
             const auto local = screen_ ? available.translated(-screenGeometry_.topLeft()) : available;
-            panel->move(local.x() + (local.width() - panel->width()) / 2, std::max(local.top(), local.bottom() - panel->height() - 23));
+            panel->move(local.x() + (local.width() - panel->width()) / 2, std::max(local.top(), local.bottom() - panel->height() - bottomMargin));
         } else {
             static_cast<QVBoxLayout *>(host->layout())->addWidget(panel, 0, Qt::AlignHCenter);
             host->resize(panel->size());
-            host->move(available.center().x() - host->width() / 2, std::max(available.top(), available.bottom() - host->height() - 23));
+            host->move(available.center().x() - host->width() / 2, std::max(available.top(), available.bottom() - host->height() - bottomMargin));
         }
         panel->show();
         updateControlWindowVisibility();
-        if (overlay_) {
-            auto *surface = static_cast<RecordingSurface *>(host);
-            surface->refreshMask();
-            // 编码期间不再绘制选框，立即清空已提交的旧边框缓冲。
-            // Clear the previously submitted crop outline immediately before encoding.
-            surface->repaint();
-        }
+        if (overlay_) static_cast<RecordingSurface *>(host)->refreshMask();
     }
-    finishingProgress_->findChild<QLabel *>()->setText(text);
-    finishingProgress_->findChild<jietuba::WaitBar *>()->set_progress(percent, percent < 0 ? 0 : 100);
+    exportProgress_->findChild<QLabel *>()->setText(text);
+    exportProgress_->findChild<jietuba::WaitBar *>()->set_progress(percent, percent < 0 ? 0 : 100);
 }
-void LinuxGifCaptureWindow::hideFinishingProgress() {
-    delete finishingProgress_.data();
+void LinuxGifCaptureWindow::hideExportProgress() {
+    delete exportProgress_.data();
 }
-void LinuxGifCaptureWindow::showRecordingResult(const QString &path) {
-    hideFinishingProgress();
-    resultPath_=path; state_=State::Preview; emit controlsChanged({}, {});
-    if(drawing_) {drawing_->activateRecordingTool("cursor"); drawing_->hide();}
-    toolbar_->showRecordingResult(path);
-    toolbar_->show();
+void LinuxGifCaptureWindow::showRecordingResult() {
+    state_ = State::Preview;
+    toolbar_->showRecordingResult(recordingMp4_);
+    if (!captureError_.isEmpty()) {
+        toolbar_->setResultMessage(QStringLiteral("录制提前结束"), captureError_);
+        captureError_.clear();
+    }
     createResultPreview();
-    if(!captureError_.isEmpty()) QMessageBox::warning(nullptr,QStringLiteral("录制已完成"),std::exchange(captureError_,{}));
+    layoutResultPreview();
 }
 void LinuxGifCaptureWindow::createResultPreview() {
-    const auto *gifFrames = recordingMp4_ ? nullptr : &frames_;
-    if(auto *surface=dynamic_cast<RecordingSurface *>(overlay_.data())) {
-        // 结束界面独立于录制选区位置：预览与图标条一起放到录制屏幕中央稍下方。
-        // Completion placement is independent of the crop: center the preview/icon row slightly lower.
-        const QRect available=(screen_ ? screen_->availableGeometry().translated(-screenGeometry_.topLeft()) : surface->rect()).intersected(surface->rect());
-        const auto placement=LinuxRecordingResultPreview::resultLayout(available,logicalCaptureRegion().size(),toolbar_->size());
-        preview_=new LinuxRecordingResultPreview(resultPath_,surface,gifFrames); preview_->setGeometry(placement.preview); preview_->show();
-        surface->showCropOutline=false; surface->drawingActive=false; surface->controls=placement.toolbar;
-        toolbar_->setGeometry(placement.toolbar); surface->refreshMask(); surface->update();
-    } else if(fallback_) {
-        preview_=new LinuxRecordingResultPreview(resultPath_,fallback_,gifFrames); preview_->setMinimumSize(240,160);
-        static_cast<QVBoxLayout *>(fallback_->layout())->insertWidget(0,preview_,1);
-        fallback_->resize(std::max(600,toolbar_->sizeHint().width()+24),400);
-        if(screen_) {
-            const auto placement=LinuxRecordingResultPreview::resultLayout(screen_->availableGeometry(),QSize(600,300),toolbar_->size());
+    preview_ = new LinuxRecordingResultPreview(frames_, recordingMp4_, audioPath_, controlWindow());
+    if (fallback_) {
+        preview_->setMinimumSize(240, 160);
+        static_cast<QVBoxLayout *>(fallback_->layout())->insertWidget(0, preview_, 1);
+    }
+    connect(preview_, &LinuxRecordingResultPreview::playingChanged, toolbar_, &LinuxGifToolbar::setResultPlaying);
+}
+void LinuxGifCaptureWindow::layoutResultPreview() {
+    if (state_ != State::Preview || !preview_) return;
+    toolbar_->showParkedResult(previewParked_);
+    toolbar_->show();
+    preview_->setVisible(!previewParked_);
+    if (auto *surface = static_cast<RecordingSurface *>(overlay_.data())) {
+        const QRect available = screen_ ? screen_->availableGeometry().translated(-screenGeometry_.topLeft()).intersected(surface->rect())
+                                        : surface->rect();
+        if (previewParked_) {
+            toolbar_->move(std::max(available.left(), available.right() - toolbar_->width() - 11),
+                           std::max(available.top(), available.bottom() - toolbar_->height() - 11));
+        } else {
+            const auto placement = LinuxRecordingResultPreview::resultLayout(available, logicalCaptureRegion().size(), toolbar_->size());
+            preview_->setGeometry(placement.preview);
+            toolbar_->setGeometry(placement.toolbar);
+        }
+        surface->refreshMask();
+    } else if (fallback_) {
+        auto *display = screen_ ? screen_.data() : fallback_->screen();
+        const auto available = display->availableGeometry();
+        if (previewParked_) {
+            fallback_->resize(toolbar_->sizeHint());
+            fallback_->move(available.bottomRight() - QPoint(fallback_->width() + 11, fallback_->height() + 11));
+        } else {
+            fallback_->resize(std::max(600, toolbar_->sizeHint().width() + 24), 400);
+            const auto placement = LinuxRecordingResultPreview::resultLayout(available, QSize(600, 300), toolbar_->size());
             fallback_->move(placement.preview.topLeft());
         }
     }
     updateControlWindowVisibility();
-    if(preview_) connect(preview_,&LinuxRecordingResultPreview::playingChanged,toolbar_,&LinuxGifToolbar::setResultPlaying);
 }
+void LinuxGifCaptureWindow::setPreviewParked(bool parked) {
+    if (state_ != State::Preview || !preview_ || previewParked_ == parked || saveDialog_) return;
+    if (parked) preview_->pausePlayback();
+    previewParked_ = parked;
+    layoutResultPreview();
+    emit previewParkedChanged(parked);
+}
+void LinuxGifCaptureWindow::restorePreview() { setPreviewParked(false); }
 void LinuxGifCaptureWindow::toggleResultPreview() {
-    if(state_!=State::Preview) return;
-    if(preview_) {preview_->togglePlayback(); return;}
+    if (state_ == State::Preview && preview_ && !previewParked_) preview_->togglePlayback();
 }
 void LinuxGifCaptureWindow::rerecord() {
-    if(state_!=State::Preview || frames_.exporting()) return;
-    // 先停止播放，避免重置帧缓存期间预览继续取帧。
-    // Pause the preview before resetting its frame store.
+    if (state_ != State::Preview || previewParked_ || saveDialog_ || !screen_ || screen_->geometry() != screenGeometry_) return;
     if (preview_) preview_->pausePlayback();
-    // 只删除当前会话生成的结果，不扫描保存目录，也不触碰其他已保存的录制。
-    // Delete only this session's generated result, never other saved recordings in the directory.
-    if(QFileInfo::exists(resultPath_) && !QFile::remove(resultPath_)) {
-        toolbar_->setResultMessage(QStringLiteral("删除录制失败，请检查权限")); return;
-    }
     if (!frames_.reset()) {
-        toolbar_->setResultMessage(QStringLiteral("无法清理录制缓存")); return;
+        toolbar_->setResultMessage(QStringLiteral("无法清理录制缓存"));
+        layoutResultPreview();
+        return;
     }
     delete preview_;
     audioRecorder_.cancel(); audioPath_.clear(); captureError_.clear(); resultPath_.clear(); framesReady_=false; audioReady_=false;
@@ -918,7 +959,7 @@ void LinuxGifCaptureWindow::rerecord() {
 }
 void LinuxGifCaptureWindow::updateControls() {
     const bool running = state_ == State::Recording || state_ == State::Paused;
-    const bool busy = state_ == State::Countdown || state_ == State::Finishing || state_ == State::Preview;
+    const bool busy = state_ != State::Ready && !running;
     const qint64 ms = running ? elapsed() : 0;
     const QString time = state_ == State::Countdown ? QStringLiteral("倒计时 %1").arg(std::max(0, countdown_))
         : QStringLiteral("%1:%2").arg(ms / 60000, 2, 10, QLatin1Char('0')).arg((ms / 1000) % 60, 2, 10, QLatin1Char('0'));

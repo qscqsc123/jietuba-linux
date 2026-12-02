@@ -84,6 +84,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QDateTime>
+#include <QTime>
 #include <QScreen>
 #include <QWindow>
 #include <QSignalBlocker>
@@ -2293,6 +2294,10 @@ public:
     void setLongCaptureStateHandler(std::function<void(bool)> handler) { longCaptureStateHandler_ = std::move(handler); }
     void stopLongCapture() { if (longCapture_) longCapture_->stopAutomaticCapture(); }
     void bindRecordingTray(QSystemTrayIcon *tray, QAction *record, QAction *toggle, QAction *stop) {
+        auto *pending = new QMenu(QStringLiteral("暂存的录屏"), tray->contextMenu());
+        tray->contextMenu()->insertMenu(stop, pending);
+        pending->menuAction()->setVisible(false);
+        recordingPreviewMenu_ = pending;
         connect(record, &QAction::triggered, this, &CaptureSession::startRecording);
         connect(toggle, &QAction::triggered, this, &CaptureSession::toggleGif);
         connect(stop, &QAction::triggered, this, &CaptureSession::stopGif);
@@ -2744,6 +2749,22 @@ private:
             refreshRecordingActions();
             restoreEditor();
         });
+        if (recordingPreviewMenu_) {
+            auto *menu = recordingPreviewMenu_.data();
+            auto *resume = new QAction(QStringLiteral("%1 · %2 × %3").arg(QTime::currentTime().toString("HH:mm:ss"))
+                                       .arg(region.width()).arg(region.height()), recording);
+            const auto refreshMenu = [menu] { menu->menuAction()->setVisible(!menu->actions().isEmpty()); };
+            connect(resume, &QAction::triggered, recording, &LinuxGifCaptureWindow::restorePreview);
+            connect(recording, &LinuxGifCaptureWindow::previewParkedChanged, menu, [menu, resume, refreshMenu](bool parked) {
+                if (parked) menu->addAction(resume);
+                else menu->removeAction(resume);
+                refreshMenu();
+            });
+            connect(recording, &QObject::destroyed, menu, [menu, resume, refreshMenu] {
+                menu->removeAction(resume);
+                refreshMenu();
+            });
+        }
         finish(recording);
         // 截图工具栏和托盘共用同一录制状态机；待选区退场后显示工具栏，由用户开始录制。
         // Both entry points use the same recorder. Unmap selection UI before showing its controls.
@@ -2841,6 +2862,7 @@ private:
     QPointer<LinuxScrollCaptureWindow> longCapture_;
     QList<QPointer<LinuxGifCaptureWindow>> recordings_;
     QHash<LinuxGifCaptureWindow *, QPair<QString, QString>> recordingActions_;
+    QPointer<QMenu> recordingPreviewMenu_;
     std::function<void(const QString &, const QString &, bool)> gifStateHandler_;
     std::function<void(bool)> longCaptureStateHandler_;
     QString captureAction_;
@@ -2882,6 +2904,7 @@ int main(int argc, char **argv) {
     auto *showAction = trayMenu.addAction(trayText("Settings"));
     trayMenu.addSeparator();
     auto *quitAction = trayMenu.addAction(trayText("Exit"));
+    tray.setContextMenu(&trayMenu);
     QObject::connect(captureAction, &QAction::triggered, &session, [&session] { session.start(); });
     QObject::connect(finishLongAction, &QAction::triggered, &session, [&session] { session.stopLongCapture(); });
     session.bindRecordingTray(&tray, recordAction, gifToggleAction, gifStopAction);
@@ -2895,7 +2918,6 @@ int main(int argc, char **argv) {
     QObject::connect(annotateAction,&QAction::triggered,&session,&CaptureSession::toggleAnnotation);
     QObject::connect(showAction, &QAction::triggered, &window, &LinuxSettingsWindow::showShortcutsPage);
     QObject::connect(quitAction, &QAction::triggered, &app, &QApplication::quit);
-    tray.setContextMenu(&trayMenu);
     tray.setToolTip(QStringLiteral("截图吧"));
     QObject::connect(&tray, &QSystemTrayIcon::activated, &session, [&session](QSystemTrayIcon::ActivationReason reason) {
         if (reason == QSystemTrayIcon::Trigger) session.start();

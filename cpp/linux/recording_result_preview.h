@@ -1,11 +1,12 @@
 #pragma once
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QImage>
 #include <QTimer>
 #include <QWidget>
 #include <utility>
-class QAudioOutput;
 class QMediaPlayer;
+class QSlider;
 class LinuxGifFrames;
 namespace jietuba { class RangeSlider; }
 
@@ -28,25 +29,12 @@ private:
     QImage frame_;
 };
 
-/**
- * GIF/MP4 共用的录制结果预览，打开时不弹出保存窗口。
- * GIF 从磁盘帧仓库按需读取；MP4 使用 QMediaPlayer/QVideoSink 播放保存的文件。
- * GIF 使用原版双手柄，按所选范围和帧延时回放；MP4 保留普通进度条。
- * 打开时只解码并显示第一帧，保持暂停且不发声，播放必须由用户明确触发。
- * 视频帧转换到 QWidget 中绘制，避免额外原生视频窗口破坏 Wayland layer-shell 的层级。
- * 本类只负责播放，保存、复制、文件夹和重新录制仍由录制协调器管理。
- * Unified GIF/MP4 preview without an initial save dialog. Read GIF source frames on demand;
- * QMediaPlayer/QVideoSink plays the saved MP4 including recorded audio.
- * GIF uses the original two-handle timeline and plays only the selected range; MP4 keeps its seek bar.
- * Opening decodes the first frame while paused and silent; playback requires a user action.
- * QWidget rendering keeps video on the existing Wayland surface, without native video subwindows.
- * The recording coordinator retains ownership of saving, clipboard and re-record actions.
- */
+// Preview the stored source frames while export is pending. GIF supports trimming,
+// and MP4 plays the recorded WAV alongside the frame timeline.
 class LinuxRecordingResultPreview final : public QWidget {
     Q_OBJECT
 public:
-    LinuxRecordingResultPreview(const QString &path, QWidget *parent, const LinuxGifFrames *gifFrames);
-    ~LinuxRecordingResultPreview() override;
+    LinuxRecordingResultPreview(const LinuxGifFrames &frames, bool mp4, const QString &audioPath, QWidget *parent);
     void togglePlayback();
     void pausePlayback();
     bool isPlaying() const;
@@ -62,18 +50,24 @@ private:
     void advanceGif();
     void updateGifStatus();
     int gifFrameDelay() const;
-    void present(const QImage &frame);
+    void showFrame(int index);
+    void seekVideo(qint64 milliseconds);
+    void advanceVideo();
+    void updateVideoPosition(qint64 milliseconds);
     void reportError(const QString &reason);
     LinuxGifPreviewLabel *image_;
     QLabel *status_;
     QLabel *trimStart_ = nullptr;
     QLabel *trimEnd_ = nullptr;
     jietuba::RangeSlider *trimSlider_ = nullptr;
-    QTimer gifTimer_;
-    const LinuxGifFrames *gifFrames_;
-    int gifFrame_ = -1;
+    const LinuxGifFrames &frames_;
+    const bool mp4_;
+    QTimer playbackTimer_;
+    int currentIndex_ = -1;
+    QSlider *timeline_ = nullptr;
+    QElapsedTimer videoClock_;
+    qint64 videoDuration_ = 0, videoPosition_ = 0;
     QMediaPlayer *player_ = nullptr;
-    QAudioOutput *audio_ = nullptr;
     QImage currentFrame_;
     bool failed_ = false;
 };

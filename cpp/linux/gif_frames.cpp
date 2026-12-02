@@ -217,9 +217,9 @@ void LinuxGifFrames::processFinished(int code, QProcess::ExitStatus status) {
         if (!source.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) return QStringLiteral("无法写入：%1").arg(target);
         while (!source.atEnd()) {
             const QByteArray block = source.read(1024 * 1024);
-            if (block.isEmpty() || output.write(block) != block.size()) return QStringLiteral("保存 GIF 时发生读写错误，原文件未被替换。");
+            if (block.isEmpty() || output.write(block) != block.size()) return QStringLiteral("保存录制时发生读写错误，原文件未被替换。");
         }
-        return output.commit() ? QString() : QStringLiteral("保存 GIF 失败：%1").arg(output.errorString());
+        return output.commit() ? QString() : QStringLiteral("保存录制失败：%1").arg(output.errorString());
     }));
 }
 void LinuxGifFrames::exportFailed(const QString &reason) { stage_ = Stage::Idle; emit failed(reason); }

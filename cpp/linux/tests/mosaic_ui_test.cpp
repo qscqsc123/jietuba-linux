@@ -1536,8 +1536,12 @@ int main(int argc, char **argv) {
         const auto point=grip->mapToGlobal(QPoint(5,5));
         QTest::mousePress(grip,Qt::LeftButton,Qt::NoModifier,QPoint(5,5));
         QMouseEvent move(QEvent::MouseMove,QPointF(35,25),QPointF(point+QPoint(30,20)),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
-        QCoreApplication::sendEvent(grip,&move); QTest::mouseRelease(grip,Qt::LeftButton,Qt::NoModifier,QPoint(5,5));
-        if(recording->logicalCaptureRegion()!=logical.translated(30,20) || canvas->geometry()!=logical.translated(30,20)
+        QCoreApplication::sendEvent(grip,&move);
+        const auto point2 = point + QPoint(100,40);
+        QMouseEvent moveAgain(QEvent::MouseMove, grip->mapFromGlobal(point2), point2, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(grip,&moveAgain);
+        QTest::mouseRelease(grip,Qt::LeftButton,Qt::NoModifier,QPoint(5,5));
+        if(recording->logicalCaptureRegion()!=logical.translated(100,40) || canvas->geometry()!=logical.translated(100,40)
             || surface->geometry()!=surfaceGeometry || canvas->recordingImage()!=annotations) return fail("grip moved only controls or lost annotations");
         const QPoint oldBorder=logical.topLeft()-QPoint(4,4);
         if(surface->grab().toImage().pixelColor(oldBorder).alpha()!=0) return fail("moving the recording retained an old border");
@@ -1546,7 +1550,7 @@ int main(int argc, char **argv) {
         while(captured.size()<2 && wait.elapsed()<3000) QTest::qWait(10);
         if(captured.size()<2) return fail("annotated recording never captured");
         recording->beginRegionMove(); recording->moveRegion(QPoint(20,10)); recording->endRegionMove();
-        if(recording->logicalCaptureRegion()!=logical.translated(50,30)) return fail("recording-state crop did not move");
+        if(recording->logicalCaptureRegion()!=logical.translated(120,50)) return fail("recording-state crop did not move");
         recording->stop();
         auto *completed=bar->findChild<QWidget *>("videoResultControls"); wait.restart();
         while(!completed->isVisible() && wait.elapsed()<6000) QTest::qWait(10);
@@ -1554,9 +1558,25 @@ int main(int argc, char **argv) {
         auto *preview=surface->findChild<LinuxRecordingResultPreview *>();
         if(!preview || !preview->isVisible() || preview->isWindow()) return fail("unified annotated preview unavailable");
         wait.restart(); while(preview->currentFrame().isNull() && wait.elapsed()<3000) QTest::qWait(10);
-        const auto files=QDir(directory.path()).entryList({"*.gif"},QDir::Files);
-        if(files.size()!=1) return fail("GIF was not saved automatically");
-        const auto decoded=QImageReader(QDir(directory.path()).filePath(files.first())).read();
+        if (!QDir(directory.path()).entryList({"*.gif"}, QDir::Files).isEmpty()) return fail("GIF was saved before requesting export");
+        const auto saved = directory.filePath("annotated.gif");
+        auto *save = bar->findChild<QPushButton *>("recordingResultSave");
+        save->click();
+        auto *dialog = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        if (!dialog || !surface->isHidden() || surface->findChild<QWidget *>("recordingExportProgress"))
+            return fail("save dialog was covered or export started before confirmation");
+        dialog->reject();
+        if (!preview->isVisible() || QFileInfo::exists(saved)) return fail("canceling save did not restore the pending preview");
+        save->click();
+        dialog = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        if (!dialog) return fail("could not reopen the save dialog");
+        dialog->selectFile(saved);
+        QMetaObject::invokeMethod(dialog, "accept");
+        auto *folderButton = bar->findChild<QPushButton *>("videoResult_1");
+        wait.restart();
+        while ((!folderButton->isEnabled() || !folderButton->isVisible()) && wait.elapsed() < 6000) QTest::qWait(10);
+        if (!QFileInfo::exists(saved) || !folderButton->isEnabled()) return fail("explicit GIF save did not finish");
+        const auto decoded = QImageReader(saved).read();
         const auto hasAnnotations = [](const QImage &frame) {
             const auto stroke = frame.pixelColor(60, 30);
             return stroke.red()>200 && stroke.green()<80 && frame.pixelColor(0,0)==QColor(Qt::white);
@@ -1565,20 +1585,18 @@ int main(int argc, char **argv) {
             || !hasAnnotations(decoded) || !hasAnnotations(preview->currentFrame()))
             return fail("saved preview omitted annotations or included editor UI");
         if(preview->isPlaying()) return fail("GIF first frame started playing automatically");
-        const auto saved=QDir(directory.path()).filePath(files.first());
         QPointer<QWidget> closedSurface=surface; QPointer<LinuxRecordingResultPreview> closedPreview=preview;
         RecordingFolderProbe folder; auto bus=QDBusConnection::sessionBus();
         if(!bus.registerService("org.freedesktop.FileManager1") || !bus.registerObject("/org/freedesktop/FileManager1",&folder,QDBusConnection::ExportAllSlots))
             return fail("private file manager registration failed");
-        bar->findChild<QPushButton *>("videoResult_1")->click();
+        folderButton->click();
         if(!recording) return fail("folder action closed before acknowledgement");
         wait.restart(); while(recording && wait.elapsed()<3000) {QTest::qWait(10); QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);}
         bus.unregisterObject("/org/freedesktop/FileManager1"); bus.unregisterService("org.freedesktop.FileManager1");
         if(folder.urls!=QStringList{QUrl::fromLocalFile(saved).toString(QUrl::FullyEncoded)} || recording || closedSurface || closedPreview || !QFileInfo::exists(saved))
             return fail("opening the folder did not close playback or removed the saved file");
     }
-    // MP4 的新增按钮、共用设置表单、自动保存、复制文件与重新录制使用真实控件和编码器。
-    // Exercise MP4 controls, shared settings, real encoding, automatic save, clipboard and re-record.
+    // Exercise MP4 controls, pending preview, parking, explicit save, clipboard and re-record.
     {
         const auto fail=[](const char *reason) {std::fprintf(stderr,"MP4 recording: %s\n",reason); return 1;};
         QTemporaryDir directory; LinuxSettings settings(directory.filePath("mp4.ini")); settings.setSaveDirectory(directory.path()); settings.setGifFps(10);
@@ -1588,11 +1606,11 @@ int main(int argc, char **argv) {
         QPointer<LinuxGifCaptureWindow> recording;
         QImage white(native.size(),QImage::Format_RGB32); white.fill(Qt::white);
         int sourceFrame=0;
-        recording=new LinuxGifCaptureWindow(screen,pixels,native,settings,true,nullptr,logical,[&] {
+        recording=new LinuxGifCaptureWindow(screen,pixels,native,settings,false,nullptr,logical,[&] {
             // 各帧颜色不同，确保默认显示的确实是首帧，且暂停后没有悄悄推进。
             // Distinct frame colors verify that the initial still is frame zero and does not advance.
-            QImage frame=white; const int phase=sourceFrame++%3;
-            if(phase) frame.fill(phase==1 ? Qt::red : Qt::blue);
+            QImage frame=white;
+            if (sourceFrame++ > 0) frame.fill(sourceFrame % 2 ? Qt::red : Qt::blue);
             frame.setDevicePixelRatio(1.25); QMetaObject::invokeMethod(recording,"acceptFrame",Qt::QueuedConnection,Q_ARG(QImage,frame));
         });
         recording->showControls(); QWidget *surface=nullptr;
@@ -1623,28 +1641,22 @@ int main(int argc, char **argv) {
         };
         if (!hasTrayActions(QStringLiteral("暂停 MP4 录制"), QStringLiteral("停止 MP4 录制")))
             return fail("incorrect tray actions while recording MP4");
-        recording->toggle();
-        if (!hasTrayActions(QStringLiteral("继续 MP4 录制"), QStringLiteral("停止 MP4 录制")))
-            return fail("incorrect tray actions while MP4 is paused");
+        bar->findChild<QPushButton *>("gifPause")->click();
+        if (!hasTrayActions(QStringLiteral("继续 MP4 录制"), QStringLiteral("停止 MP4 录制"))
+            || !bar->isVisible() || surface->findChild<QWidget *>("recordingExportProgress"))
+            return fail("pausing MP4 changed visibility, showed progress or left stale tray actions");
         recording->stop(); wait.restart();
-        const auto *progress = surface->findChild<QWidget *>("recordingFinishingProgress");
         const auto available = screen->availableGeometry().translated(-screen->geometry().topLeft());
-        if (!progress || !progress->isVisible() || !available.contains(progress->geometry())
-            || qAbs(progress->geometry().center().x() - available.center().x()) > 1
-            || progress->geometry().bottom() < available.bottom() - 32
-            || !progress->findChild<QProgressBar *>() || !hasTrayActions({}, {}))
-            return fail("finishing progress missing, misplaced or left stale tray actions");
-        const auto cleared = surface->grab().toImage();
-        if (bar->isVisible() || cleared.pixelColor(logical.topLeft() - QPoint(4,4)).alpha() != 0)
-            return fail("encoding progress retained recording controls or crop outline");
+        if (!hasTrayActions({}, {}) || surface->findChild<QWidget *>("recordingExportProgress"))
+            return fail("stopping MP4 showed progress or left stale tray actions");
         auto *result=bar->findChild<QWidget *>("videoResultControls");
         while(!result->isVisible() && wait.elapsed()<6000) QTest::qWait(10);
-        if(!result->isVisible() || surface->findChild<QWidget *>("recordingFinishingProgress"))
-            return fail("MP4 preview did not replace finishing progress");
-        for(int i=0;i<4;++i) if(!bar->findChild<QPushButton *>(QStringLiteral("videoResult_%1").arg(i))->isEnabled()) return fail("result action disabled");
+        if(!result->isVisible() || surface->findChild<QWidget *>("recordingExportProgress"))
+            return fail("MP4 preview failed to open or showed export progress");
         for(int i=0;i<4;++i) {
             auto *button=bar->findChild<QPushButton *>(QStringLiteral("videoResult_%1").arg(i));
-            if(button->icon().isNull() || !button->text().isEmpty() || button->toolTip().isEmpty() || button->accessibleName().isEmpty()) return fail("result icon or accessibility hint missing");
+            if(button->isEnabled() != (i != 1) || button->icon().isNull() || !button->text().isEmpty()
+                || button->toolTip().isEmpty() || button->accessibleName().isEmpty()) return fail("result action, icon or accessibility hint missing");
         }
         auto *preview=surface->findChild<LinuxRecordingResultPreview *>();
         if(!preview || !preview->isVisible() || preview->isWindow() || app.activeModalWidget()) return fail("MP4 embedded preview missing");
@@ -1655,22 +1667,48 @@ int main(int argc, char **argv) {
         if(preview->isPlaying()) return fail("MP4 preview did not remain paused on the first frame");
         const auto initial=preview->currentFrame(); QTest::qWait(150);
         if(preview->isPlaying() || preview->currentFrame()!=initial) return fail("MP4 default still frame advanced");
+        auto *videoTimeline = preview->findChild<QSlider *>("recordingResultTimeline");
+        if (!videoTimeline || videoTimeline->maximum() <= 0) return fail("pending MP4 timeline is missing");
+        videoTimeline->setValue(videoTimeline->maximum());
+        if (preview->currentFrame() == initial || preview->isPlaying()) return fail("pending MP4 could not seek while paused");
+        videoTimeline->setValue(0);
+        if (preview->currentFrame() != initial) return fail("pending MP4 could not seek back to the first frame");
         if(!available.contains(preview->geometry()) || preview->geometry().intersects(bar->geometry())
             || qAbs(preview->geometry().center().x()-available.center().x())>1 || preview->geometry().center().y()<=available.center().y()
             || bar->geometry().top()<=preview->geometry().bottom()) return fail("result is not centered slightly below with the toolbar underneath");
         play->click(); if(!preview->isPlaying()) return fail("MP4 playback action failed");
-        play->click(); if(preview->isPlaying()) return fail("MP4 pause action failed");
+        bar->findChild<QPushButton *>("recordingResultMinimize")->click();
+        auto *restore = bar->findChild<QPushButton *>("recordingResultRestore");
+        if (preview->isVisible() || preview->isPlaying() || !restore->isVisible()
+            || surface->windowHandle()->mask().contains(preview->geometry().center())
+            || !QDir(directory.path()).entryList({"*.mp4"}, QDir::Files).isEmpty())
+            return fail("parking MP4 did not release input, pause playback or keep it pending");
+        restore->click();
+        if (!preview->isVisible() || preview->isPlaying() || restore->isVisible()) return fail("MP4 preview did not restore paused");
         if(!surface->windowHandle()->mask().contains(preview->geometry().center())) return fail("result preview has no input region");
-        const auto savedFiles=QDir(directory.path()).entryList({"*.mp4"},QDir::Files);
-        if(savedFiles.size()!=1) return fail("MP4 result file missing");
-        const auto firstPath=QDir(directory.path()).filePath(savedFiles.first());
+        const auto firstPath = directory.filePath("saved.mp4");
+        bar->findChild<QPushButton *>("recordingResultSave")->click();
+        auto *saveDialog = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        if (!saveDialog) return fail("MP4 Save did not open the file chooser");
+        saveDialog->selectFile(firstPath);
+        QMetaObject::invokeMethod(saveDialog, "accept");
+        const auto *progress = surface->findChild<QWidget *>("recordingExportProgress");
+        if (!progress || !progress->isVisible() || !available.contains(progress->geometry())
+            || qAbs(progress->geometry().center().x() - available.center().x()) > 1
+            || progress->geometry().bottom() < available.bottom() - 112
+            || progress->geometry().bottom() > available.bottom() - 103
+            || !progress->findChild<QProgressBar *>() || bar->isVisible() || preview->isVisible()
+            || surface->grab().toImage().pixelColor(logical.topLeft() - QPoint(4,4)).alpha() != 0)
+            return fail("encoding progress misplaced or retained the preview or crop outline");
+        wait.restart();
+        while (!preview->isVisible() && wait.elapsed() < 6000) QTest::qWait(10);
+        if (!QFileInfo::exists(firstPath) || !preview->isVisible()) return fail("MP4 result file missing");
         const auto unrelated=directory.filePath("unrelated.mp4"); QFile preserved(unrelated);
         if(!preserved.open(QIODevice::WriteOnly)) return fail("cannot create unrelated recording"); preserved.write("keep"); preserved.close();
         bar->findChild<QPushButton *>("videoResult_3")->click();
         auto *canvas=dynamic_cast<LinuxAnnotationCanvas *>(surface->findChild<QWidget *>("linuxRecordingCanvas"));
-        if(surface->findChild<LinuxRecordingResultPreview *>() || result->isVisible() || !bar->findChild<QPushButton *>("gifStartStop")->isEnabled() || !canvas->recordingImage().isNull() || QFileInfo::exists(firstPath) || !QFileInfo::exists(unrelated)) return fail("re-record did not delete only the current saved result");
-        // 再录一次后直接复制应关闭整个会话，仅保留本次视频和其他无关文件。
-        // Copy the second recording and close, retaining the new video and unrelated files.
+        if(surface->findChild<LinuxRecordingResultPreview *>() || result->isVisible() || !bar->findChild<QPushButton *>("gifStartStop")->isEnabled() || !canvas->recordingImage().isNull() || !QFileInfo::exists(firstPath) || !QFileInfo::exists(unrelated)) return fail("re-record discarded a saved file or retained the old preview");
+        // Copy the second recording and keep the encoded file valid on the clipboard.
         captured.clear(); recording->toggle(); wait.restart();
         while(captured.size()<3 && wait.elapsed()<3000) QTest::qWait(10);
         if(captured.size()<3) return fail("MP4 re-record did not capture");
@@ -1679,12 +1717,17 @@ int main(int argc, char **argv) {
         if(!result->isVisible() || !surface->findChild<LinuxRecordingResultPreview *>() || surface->findChild<LinuxRecordingResultPreview *>()->isPlaying()) return fail("second MP4 result did not show a paused preview");
         QPointer<QWidget> closedSurface=surface;
         bar->findChild<QPushButton *>("videoResult_2")->click();
-        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        const auto *copyProgress = surface->findChild<QWidget *>("recordingExportProgress");
+        if (!copyProgress || !copyProgress->isVisible()) return fail("MP4 copy did not show encoding progress");
+        wait.restart();
+        while (recording && wait.elapsed() < 6000) { QTest::qWait(10); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
         const auto *mime=app.clipboard()->mimeData();
         if(recording || closedSurface || !mime->hasFormat("video/mp4") || !mime->hasUrls()) return fail("MP4 copy did not close or lost clipboard data");
         const auto path=mime->urls().first().toLocalFile(); QFile file(path);
-        if(path==firstPath || QFileInfo::exists(firstPath) || !QFileInfo::exists(unrelated) || !file.open(QIODevice::ReadOnly) || file.readAll()!=mime->data("video/mp4")) return fail("MP4 copy removed a saved file or changed bytes");
+        if(path==firstPath || !QFileInfo::exists(firstPath) || !QFileInfo::exists(unrelated) || !file.open(QIODevice::ReadOnly) || file.readAll()!=mime->data("video/mp4")) return fail("MP4 copy removed a saved file or changed bytes");
+        file.close();
         app.clipboard()->clear();
+        if (QFileInfo::exists(path)) return fail("MP4 clipboard file was not cleaned up");
     }
     // 工具栏必须在采集区域之外；分数缩放时选区要向外取整，防止污染导出像素。
     // Controls must stay outside the crop, including at fractional output scales.
@@ -1754,8 +1797,6 @@ int main(int argc, char **argv) {
         if(captured.size()<4 || captured.first().first().toSize()!=first.size()) return fail("cropped frames were rejected");
         recording->stop();
         QWidget *surface=nullptr;
-        // 编码期间表面暂时隐藏，等待同一实例重新显示结果，而不是误判其不存在。
-        // The surface hides while encoding; wait for results on the same instance.
         for(auto *top:app.topLevelWidgets()) if(top->objectName()=="linuxRecordingSurface") surface=top;
         if(!surface) return fail("recording surface missing");
         auto *bar=surface->findChild<LinuxGifToolbar *>();
@@ -1766,33 +1807,21 @@ int main(int argc, char **argv) {
             return fail("GIF did not reach the same embedded result as MP4");
         wait.restart(); while(preview->currentFrame().isNull() && wait.elapsed()<3000) QTest::qWait(10);
         const auto files=QDir(directory.path()).entryList({"*.gif"},QDir::Files);
-        if(files.size()!=1) return fail("GIF requires an extra save confirmation");
-        const QString saved=QDir(directory.path()).filePath(files.first());
-        QImageReader animated(saved);
-        if(animated.imageCount()!=captured.size() || animated.size()!=first.size()) return fail("accepted frames were not exported at native size");
-        if(preview->currentFrame()!=first || animated.read().isNull()) return fail("preview does not show the recorded first frame");
+        if(!files.isEmpty()) return fail("GIF encoded before requesting export");
+        if(preview->currentFrame()!=first) return fail("preview does not show the recorded first frame");
         for(auto *top:app.topLevelWidgets()) if(top->isVisible() && top->objectName()=="linuxGifPreview") return fail("legacy GIF confirmation still shown");
         auto *play=bar->findChild<QPushButton *>("videoResult_0");
         if(preview->isPlaying()) return fail("GIF did not open paused on the first frame");
         play->click(); if(!preview->isPlaying()) return fail("GIF playback action failed");
         play->click(); if(preview->isPlaying() || play->toolTip()!=QStringLiteral("播放预览")) return fail("GIF pause action failed");
         auto *timeline = preview->findChild<jietuba::RangeSlider *>("recordingResultTrim");
-        auto *saveTrim = bar->findChild<QPushButton *>("gifSaveTrim");
+        auto *saveTrim = bar->findChild<QPushButton *>("recordingResultSave");
         auto *startLabel = preview->findChild<QLabel *>("recordingTrimStart");
         auto *endLabel = preview->findChild<QLabel *>("recordingTrimEnd");
         if (!timeline || !saveTrim || !saveTrim->isVisible()
             || !startLabel || !startLabel->isVisible() || !endLabel || !endLabel->isVisible()
             || !preview->rect().contains(endLabel->geometry()) || startLabel->geometry().intersects(endLabel->geometry())
             || preview->trimRange() != std::pair(0, int(captured.size()) - 1)) return fail("GIF trim controls are missing");
-        // 读取失败必须保留界面；成功后自动关闭，已复制动画仍可粘贴。
-        // A failed read keeps controls open; successful copying closes playback and retains the animation.
-        QFile file(saved); if(!file.open(QIODevice::ReadOnly)) return fail("saved GIF unreadable");
-        const auto bytes=file.readAll(); file.close();
-        if(!QFile::remove(saved)) return fail("cannot simulate missing saved file");
-        bar->findChild<QPushButton *>("videoResult_2")->click(); QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
-        if(!recording || !result->isVisible()) return fail("failed GIF copy closed the result");
-        if(!file.open(QIODevice::WriteOnly) || file.write(bytes)!=bytes.size()) return fail("cannot restore GIF result"); file.close();
-
         // 真实拖动两个手柄，并解码剪贴板数据验证只保留对应两帧。
         // Drag both handles and decode the clipboard GIF to verify the two retained frames.
         const auto pointAt = [&](int index) {
@@ -1821,16 +1850,16 @@ int main(int argc, char **argv) {
         wait.restart();
         while (recording && wait.elapsed() < 6000) { QTest::qWait(10); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
         const auto *mime=app.clipboard()->mimeData();
-        if(recording || closedSurface || closedPreview || !QFileInfo::exists(saved) || !mime || mime->hasUrls() || !mime->hasFormat("image/gif") || app.activeModalWidget())
+        if(recording || closedSurface || closedPreview || !QDir(directory.path()).entryList({"*.gif"}, QDir::Files).isEmpty()
+            || !mime || mime->hasUrls() || !mime->hasFormat("image/gif") || app.activeModalWidget())
             return fail("GIF copy did not close playback or invalidated clipboard data");
         QBuffer trimmed;
         trimmed.setData(mime->data("image/gif"));
         trimmed.open(QIODevice::ReadOnly);
         QImageReader decoded(&trimmed, "gif");
-        if (decoded.imageCount() != 2 || decoded.read().pixelColor(40, 40) != Qt::red || decoded.read().pixelColor(40, 40) != Qt::blue)
+        if (decoded.imageCount() != 2 || decoded.size() != first.size()
+            || decoded.read().pixelColor(40, 40) != Qt::red || decoded.read().pixelColor(40, 40) != Qt::blue)
             return fail("GIF clipboard contains frames outside the selected range");
-        if (!file.open(QIODevice::ReadOnly) || file.readAll() != bytes) return fail("trimming changed the original recording");
-        file.close();
         app.clipboard()->clear();
 
         // 首帧尺寸错误必须只报告实际原因一次，不得被空录制提示覆盖。
