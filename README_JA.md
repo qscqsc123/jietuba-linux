@@ -1,244 +1,114 @@
 <div align="center">
 
-<img src="svg/%E6%89%98%E7%9B%98.svg" width="128" alt="jietuba logo" />
+<img src="svg/%E6%89%98%E7%9B%98.svg" width="96" alt="jietuba-linux のロゴ" />
 
-# jietuba
+# jietuba-linux
 
-**Windows 向けスクリーンショット・画面描画・OCR・ピン留め・翻訳・クリップボードツール**
+Linux 向けのスクリーンショット、注釈、OCR、ピン留め、翻訳、画面録画ツールです。
 
-[![build](https://img.shields.io/github/actions/workflow/status/1003129155/jietuba/cpp.yml?branch=master2&label=build&style=flat-square)](https://github.com/1003129155/jietuba/actions/workflows/cpp.yml) [![license](https://img.shields.io/github/license/1003129155/jietuba?style=flat-square)](LICENSE) [![release](https://img.shields.io/github/v/release/1003129155/jietuba?style=flat-square)](https://github.com/1003129155/jietuba/releases/latest) ![platform](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4?style=flat-square)
+[![English](https://img.shields.io/badge/English-555555?style=for-the-badge)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README_zh-CN.md)
+[![繁體中文](https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README_zh-TW.md)
+[![日本語（表示中）](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-2563eb?style=for-the-badge)](README_JA.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-555555?style=for-the-badge)](README_KO.md)
 
-[Windows 版をダウンロード](https://github.com/1003129155/jietuba/releases/latest) · [ソースからビルド](#source-setup) · [開発とテスト](#development)
-
-[簡体中文](README_zh-CN.md) | [繁體中文](README_zh-TW.md) | [English](README.md) | **日本語** | [한국어](README_KO.md)
+[Arch Linux へのインストール](#install) · [デスクトップの互換性](#desktop-support) · [ソースからビルド](#build)
 
 </div>
 
-## 概要
+## 主な機能
 
-jietuba は Windows 向けの無料・オープンソースのスクリーンショット・作業支援ツールです。スクリーンショットへの注釈、画面描画、OCR、翻訳、何でもピン留め、録画、クリップボード履歴をひとつに統合。キャプチャ・ピン留め・クリップボードがつながり、撮ったものはいつでも見つけ出して再利用できます。
+- **スクリーンショットと注釈**。静止した画面上で範囲を選択できます。対応する環境ではウィンドウやコントロールにスナップします。ペン、矢印、テキスト、モザイク、スポットライト、透かし、スマート消去を使えます。選択範囲はコピーまたはファイルに保存できます。コピーを確定すると選択画面が閉じ、PNG のエンコードと任意の自動保存がバックグラウンドで行われます。
+- **ピン留めと画面描画**。スクリーンショットや現在のクリップボードの内容を画面に固定できます。固定した画像は移動、拡大・縮小、注釈、OCR が可能です。デスクトップに直接描画することもできます。
+- **スクロールキャプチャ**。縦または横にスクロールして、重なりのある画像を結合します。自動スクロールが許可されないときは手動でスクロールできます。
+- **GIF と MP4 の録画**。一時停止と再開ができ、停止後はプレビューで確認できます。プレビューを最小化して後から作業を再開することもできます。GIF は前後をトリミングできます。コピーするか保存先を確定するとエンコードが始まります。1 回の録画は最長 60 秒で、MP4 ではシステム音声も収録できます。
+- **文字認識、翻訳、コード読み取り**。ローカル OCR、テキスト翻訳、システム音声による読み上げに対応します。ZXing が利用できる場合は QR コードやバーコードも読み取れます。
 
-## スクリーンショット ⇄ ピン留め ⇄ クリップボード、滑らかにつながる
+現在のクリップボードの内容はピン留めできます。Linux 版ではクリップボード履歴はまだ利用できません。
 
-キャプチャを履歴に保存し、ワンクリックで画面にピン留め。注釈を加えたり文字を取り出したりして、再びクリップボードへ。3 つの機能が連携し、ひと続きの操作で完結します。
+<a name="install"></a>
 
-- **豊富なキャプチャツール、滑らかな操作感**：ウィンドウやコントロールに吸着し、十数種類の注釈ツールをすぐに使用。上下左右のスクロールキャプチャ、自動スクロール、複数モニター、異なる DPI、HDR キャプチャに対応。
-- **何でもピン留め**：テキストも画像もファイルも、必要なものをワンクリックで画面に固定して、見ながら作業。拡大縮小、注釈、文字の取り出し、翻訳もその場で。
-- **クリップボードですべて記録**：自分で撮ったスクリーンショットだけでなく、どこからコピーしたものでも履歴に保存。グループやお気に入りで整理し、検索・絞り込み・複数項目のドラッグで、大切な情報をいつでも取り出せます。内容を使いたいウィンドウに直接ドラッグしたり、画面にピン留めしたりできます。
-- **軽くて快適、少ないメモリ**：徹底した性能最適化で応答が速く、低スペック PC でも負荷の高い作業を滑らかにこなせます。実測の常駐メモリ（ワーキングセット）はアイドル時に約 3 MB まで下がり、負荷の高い使い方でもメモリ使用量を低く抑えています。インストール不要、展開してすぐ使えます。
+## Arch Linux へのインストール
 
-C++（Qt6）で実装し、画像処理・クリップボード・PP-OCR エンジンなどのコアは Rust で実装しています。Windows x86_64 および ARM64 に対応。以前の Python（PySide6）実装は [`archive/python`](https://github.com/1003129155/jietuba/tree/archive/python) ブランチにアーカイブ済みで、今後は更新しません。
+### ビルド済みパッケージを使う
 
-## 機能一覧
+[`dev` ブランチ](https://github.com/qscqsc123/jietuba-linux/tree/dev)のルートから `x86_64` 用の `.pkg.tar.zst` をダウンロードし、ダウンロード先で実行します。
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="キャプチャと注釈" src="https://github.com/user-attachments/assets/397d6a3a-51a6-4860-9d05-0aed2c7c0429" />
-<p><b>キャプチャと注釈</b><br>ウィンドウやコントロールを自動認識。ペン、矢印、番号、モザイク、スポットライト、透かしなど十数種の注釈をいつでも元に戻せます。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="クリップボード履歴" src="https://github.com/user-attachments/assets/d34ff233-fe7f-49dd-89ae-c5978fa25b5a" />
-<p><b>クリップボード履歴</b><br>すべて記録、何でもピン留め。グループ分け、お気に入り、検索、絞り込み、複数項目のドラッグで、コピーした情報がいつでも見つかります。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="スクロールキャプチャ" src="https://github.com/user-attachments/assets/a179b3e7-d201-4208-b518-81cecc4e9661" />
-<p><b>スクロールキャプチャ</b><br>上下左右の 4 方向を自動結合し、自動スクロールにも対応。戻しても位置合わせだけで短くならず、余分な部分はワンクリックで切り取れます。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="OCR 文字認識" src="https://github.com/user-attachments/assets/60a16100-5edc-4543-9a35-daf05b1e244e" />
-<p><b>OCR 文字認識</b><br>Windows 11 Snipping Tool の OCR と PP-OCR の 2 エンジン、オフライン認識。折り返しの結合や句読点も自動で整えます。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="ピン留め" src="https://github.com/user-attachments/assets/d03e74e7-576b-46eb-8aea-21cc96d6a020" />
-<p><b>何でもピン留め</b><br>ワンクリックで画面に固定し、見ながら作業。拡大縮小、注釈、文字の取り出し、翻訳もその場で。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="GIF と MP4 の録画" src="https://github.com/user-attachments/assets/284f09b1-24b2-4569-9bc7-278c3bcd34da" />
-<p><b>GIF / MP4 録画</b><br>録画中に注釈でき、GIF は再生しながら編集。MP4 はフレームレートとビットレートを指定でき、システム音声とマウスポインターを録画（マイクは非対応）。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<p><b>翻訳</b><br>選択した文字をワンキーで翻訳。DeepL、Google、Azure、Amazon、Baidu、Volcengine、Tencent Cloud、Youdao、DeepSeek、OpenAI 互換 API に対応し、結果の読み上げもできます。</p>
-</td>
-<td width="50%" valign="top">
-<p><b>画面に直接描画</b><br>画面に直接書き込み、操作しながら説明。ホワイトボードとカーソルハイライトで、デモや授業をわかりやすく。</p>
-</td>
-</tr>
-</table>
+```bash
+sudo pacman -S --needed layer-shell-qt qt6-speech at-spi2-core
+sudo pacman -U ./jietuba-linux-git-r*-x86_64.pkg.tar.zst
+```
 
-ほかにも：
+パッケージでは上記 3 つが任意の依存関係として記載されていますが、ビルド済みの実行ファイルとコントロールへのスナップを行う補助プログラムはこれらのライブラリにリンクしています。
 
-- **コード読み取り**：選択範囲内の QR コードとバーコードを一度に複数読み取ります。
-- **グローバルマウスショートカット**：修飾キーを押したままドラッグして、すぐにキャプチャ・ピン留め・文字認識・翻訳・QRコード／バーコードの読み取り。
-- **その他**：PDF エクスポート、透かし、遅延キャプチャ、5 つの表示言語（簡体字中国語、繁体字中国語、英語、日本語、韓国語）。
+### makepkg でビルドしてインストールする
 
+```bash
+sudo pacman -S --needed base-devel git
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
+cd jietuba-linux
+makepkg -si
+```
 
----
+パッケージには PP-OCR のブリッジライブラリとモデルが含まれます。`onnxruntime-cpu` に依存し、旧追加パッケージ `jietuba-linux-ppocr` を置き換えます。Tesseract と英語・簡体字中国語の言語データ、Speech Dispatcher、eSpeak NG もインストールされます。GIF と MP4 の録画には `ffmpeg` が必要です。依存関係は [PKGBUILD](PKGBUILD) を参照してください。
 
-## ダウンロードと起動
+## 使い始める
 
-1. [Releases ページ](https://github.com/1003129155/jietuba/releases/latest)を開き、端末に合わせて `-x64.zip` または `-arm64.zip` で終わるファイルをダウンロードします。ランタイムのインストールは不要です。
-2. ZIP 全体を展開し、中の exe をダブルクリックして起動します。
+1. アプリケーションメニューから「截图吧」を開くか、`jietuba-linux` を実行します。
+2. メインウィンドウまたはトレイアイコンからキャプチャを開始します。静止した画面上でドラッグして範囲を選び、ツールバーで注釈、コピー、保存、ピン留めを行います。
+3. 録画するには、トレイメニューまたはキャプチャ用ツールバーから GIF/MP4 録画を選択します。停止後にプレビューで確認してから、コピーまたは保存できます。
 
-|  | 完全版 `jietuba_pp-…zip` | 軽量版 `jietuba_lite-…zip` |
-|---|---|---|
-| 中身 | `jietuba_pp.exe` と同じ階層の `models/` フォルダー（両方必要） | 単一の `jietuba_lite.exe` |
-| OCR エンジン | Snipping Tool OCR + 同梱の PP-OCR。システムの Snipping Tool がなくても認識可能 | 既定では Windows 11 Snipping Tool OCR。必要に応じて設定から [PP-OCR コンポーネント](#ppocr-pack)をダウンロード |
-| おすすめ | Windows 10、またはすぐに OCR を使いたい場合 | Windows 11 で、サイズを小さくしたい場合 |
+キャプチャ編集画面では `Ctrl+C` で選択範囲をコピーし、`Ctrl+S` で保存します。グローバルおよびアプリ内のキー割り当ては「設定 → ショートカット」で変更できます。設定ファイルの既定の場所は `~/.config/jietuba-linux/settings.ini` です。`$XDG_CONFIG_HOME` が設定されている場合は、そのディレクトリが使われます。
 
-どちらも利用可能なエンジンを自動選択し、Windows 11 Snipping Tool OCR を優先、それがなければ PP-OCR を試みます。設定の「OCR設定」で手動選択もできます。対応言語はエンジンとモデルによって異なり、同梱の PP-OCRv6 small は中国語・英語・日本語に対応します。Snipping Tool がない場合や、11.2308 より古く「テキスト アクション」がない場合、軽量版で文字を認識するには利用可能な Snipping Tool OCR または PP-OCR コンポーネントが必要です。
+スクリーンショットの設定で全画面十字線を有効にすると、範囲を選択する間、十字線がポインターを追従します。マウスカーソルを含める設定では、キャプチャ時のカーソル位置が選択範囲内にある場合に限り、出力画像にカーソルが含まれます。
 
-> [!NOTE]
-> ブラウザーからダウンロードすると Windows の警告が表示される場合があります。表示されたら「詳細情報」をクリックし、「実行」を選択すると起動できます。
+<a name="desktop-support"></a>
 
-> [!WARNING]
-> 2 つの版は設定とクリップボード履歴を共有するので切り替えて使えますが、同時に起動しないでください。既定のホットキーが競合します。
+## デスクトップの互換性
 
-> [!TIP]
-> 設定は既定で `%APPDATA%\Jietuba\settings.ini` に保存されます。exe の隣に `settings.ini`（空のファイルでも可）を置くとそちらを使うので、プログラムのフォルダーをコピーすれば設定も持ち運べます。スクリーンショットの保存先、クリップボード履歴の場所、自動起動など、このパソコンでしか意味のない項目は引き続きレジストリに残ります。クリップボード履歴は既定で `%APPDATA%\pyclipboard` にあり、設定の「クリップボード」ページで場所を変えられます。
+| 環境または機能 | 確認事項 |
+| --- | --- |
+| X11 | X11 サポートを有効にしてビルドすると、X11 から直接キャプチャできます。 |
+| KDE Plasma の Wayland セッション | 最初に KWin ScreenShot2 を試します。KWin がデスクトップエントリを識別できるよう、インストールしたアプリをアプリケーションメニューから起動してください。ウィンドウへのスナップには画面を静止した時点の位置を使い、分数スケーリングにも対応します。コントロールへのスナップには対象アプリの AT-SPI 対応も必要です。 |
+| その他の Wayland デスクトップ | コンポジターが対応していればそのキャプチャプロトコルを使い、利用できない場合は XDG ScreenCast ポータルと PipeWire に切り替えます。許可画面が出たら対象のディスプレイを選びます。選択画面やストリームが動作しない場合は、使用中のデスクトップ向けのポータルバックエンドと GStreamer の PipeWire プラグインを確認してください。 |
+| グローバルショートカットと自動スクロール | グローバルショートカットにはデスクトップの GlobalShortcuts ポータルが必要です。使えない場合はメインウィンドウまたはトレイから操作できます。自動スクロールにはポータルでのリモート入力の許可と、対象ディスプレイの選択が必要です。手動スクロールも利用できます。 |
+| 画面録画 | GIF と MP4 には `ffmpeg` が必要です。MP4 のシステム音声を収録するには、PulseAudio または PipeWire の PulseAudio 互換サービスと、GStreamer の音声プラグインが必要です。 |
 
-### 更新
+## OCR、翻訳、読み上げ
 
-更新機能を含む最初のリリースをインストールした後、**バージョン情報 → 更新を確認 → 更新して再起動**で更新できます。対応する GitHub Release ZIP をダウンロードし、メイン EXE のみを置換して再起動します。設定、クリップボード履歴、モデルなどのファイルは保持されます。録画、書き出し、保存を終了してからインストールしてください。直前の EXE は `.jietuba-update/` に保存されます。[復元手順](rust_libs/updater/README.md)を参照してください。2.1.8 より前の Python 版はワンクリック更新で C++ 版に置き換わり、設定・クリップボード履歴・モデルはそのまま保持されます。
+- **OCR**。「設定 → キャプチャ → OCR」でスクリーンショットとスクロールキャプチャに使う PP-OCR または Tesseract を選べます。自動モードでは利用可能な PP-OCR が優先されます。ピン留め画像の OCR、グローバルショートカットからの範囲 OCR、スクリーンショット翻訳には Tesseract を使用します。認識したい言語の Tesseract データをインストールしてください。
+- **翻訳**。DeepL、Google Cloud Translation、Youdao、LibreTranslate を設定できます。接続テストは設定済みのサービスに `Hello, world!` を送信します。OCR はローカルで実行され、翻訳時には設定したサービスへテキストが送信されます。自分で運用する LibreTranslate も利用できます。
+- **読み上げ**。OCR の結果、翻訳の原文と訳文を読み上げられます。Speech Dispatcher がシステム音声の一覧を取得し、原文と訳文には別々の音声を設定できます。
 
-<a id="ppocr-pack"></a>
-
-### PP-OCR コンポーネント（軽量版）
-
-軽量版には PP-OCR の前処理・後処理は含まれますが、ONNX Runtime とモデルは含まれません。設定の「PP-OCR モデルの管理」から取得できます。モデルは ModelScope から、ONNX Runtime は PyPI またはミラーで配布される Microsoft の `onnxruntime` wheel から取得し、内蔵カタログのサイズとハッシュで検証します。PP-OCRv6、PP-OCRv5、各種言語別のモデルを選ぶほか、ローカルの ONNX ファイルも追加できます。ダウンロード、追加、切り替えに再起動は不要です。
-
-手動で exe と同じ階層の `models/` フォルダーに置くこともできます。`PP-OCRv6_det_small.onnx` と `PP-OCRv6_rec_small.onnx`（リポジトリの [models/](models/) にあります）、および ONNX Runtime 1.24 以上の CPU 専用 `onnxruntime.dll` です。
-
-## コード署名ポリシー
-
-Windows 版の `jietuba_pp.exe` と `jietuba_lite.exe` は、GitHub Actions が本リポジトリの [cpp/](cpp/) の C++ ソースからビルドします。リリース手順は SignPath によるコード署名に対応していますが、署名の有無はビルド設定によって異なります。各リリースの説明と EXE のデジタル署名をご確認ください。
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- コミッター・レビュアー・承認者：[@1003129155](https://github.com/1003129155)
-- 外部からの貢献は Pull Request で受け付け、メンテナーのレビュー後にのみマージします。
-
-<a id="privacy"></a>
-
-### プライバシー
-
-キャプチャ、OCR、注釈、録画、クリップボード履歴はこの PC 上で処理・保存します。通信するすべての機能はユーザーの手動操作が必要で、プログラムが自動的に通信することはありません。対象の機能は以下のとおりです。
-
-- 通常のキャプチャ、OCR 認識、クリップボード記録に内容のアップロードは不要です。PP-OCR の認識にはローカルのモデルと ONNX Runtime が必要です。
-- 翻訳対象のテキストは、設定で選んだサービスに設定済みの認証情報を使って送信され、そのサービスのプライバシーポリシーが適用されます。独自の OpenAI 互換エンドポイントをこの PC 上のサービスに設定した場合は、そのローカルエンドポイントに送信します。
-- **バージョン情報 → 更新を確認**で更新を確認・インストールすると、リリース情報の取得とパッケージのダウンロードのために GitHub に接続します。
-- 「PP-OCR モデルの管理」でモデルや ONNX Runtime を取得する際は、ModelScope、PyPI、内蔵カタログのミラーに接続します。コンポーネントのダウンロード用であり、認識対象の画像は送信しません。
-- 翻訳設定で接続テストやモデル一覧の取得を行うと、設定したサービスのエンドポイントに接続します。接続テストは固定のサンプル文を送り、モデル一覧の取得ではクリップボードの内容を送りません。
-
----
-
-<a id="source-setup"></a>
+<a name="build"></a>
 
 ## ソースからビルド
 
-Visual Studio の「C++ によるデスクトップ開発」（CMake を含む）、Rust MSVC ツールチェーン、Qt 6.11 の MSVC SDK が必要です。`cpp/` で PowerShell から実行します。
+Qt 6.8 以降（Widgets、SVG、D-Bus、Concurrent、Network、Multimedia）、CMake 3.24 以降、C++20 対応の C/C++ ツールチェーン、Rust/Cargo、`pkg-config`、GStreamer の開発ライブラリ（core、app、video）、Wayland クライアントの開発ライブラリと `wayland-scanner` が必要です。X11、Tesseract、ZXing、Speech Dispatcher、AT-SPI、layer-shell-qt の開発パッケージは、必要に応じて CMake の構成前にインストールしてください。
 
-```powershell
-python -m venv .tools
-.\.tools\Scripts\python.exe -m pip install py7zr==1.1.4
-.\.tools\Scripts\python.exe scripts\install_qt.py   # Qt SDK を .sdk/ にダウンロード
-.\build.cmd                                         # ビルド・テストし dist/Release に配置
+```bash
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
+cd jietuba-linux
+cargo fetch --manifest-path cpp/linux/native_smart_erase/Cargo.toml
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target jietuba_linux_ui_preview --parallel
+./build/jietuba_linux_ui_preview
 ```
 
-Qt 6 の MSVC x64 SDK を持っている場合は `.\scripts\build.ps1 -QtRoot C:\Qt\6.11.0\msvc2022_64` を使います。`-SkipTests` でテストを省略、`-Configuration Debug` で Debug ビルドです。ビルド後は `run.cmd` で起動できます。
+ソースからビルドしたアプリで PP-OCR を使う場合は、ONNX Runtime 1.24 以降を用意し、ブリッジライブラリをビルドします。
 
-リリース用の単一ファイル版は Qt と MSVC ランタイムを静的リンクするため、この 2 つを別途インストールする必要はありません。OCR のモデルと ONNX Runtime は上記のコンポーネント説明をご参照ください。まず `.\scripts\build_static_qt.ps1` で Qt の公式ソースから静的 SDK をビルドし、続けて次を実行します。
-
-```powershell
-.\build.cmd -Static          # 軽量版：dist/Release-static/jietuba_lite.exe
-.\build.cmd -Static -Full    # フル版：dist/Release-static-full/jietuba_pp.exe（ONNX Runtime を内蔵し、既定の PP-OCR モデルを同梱）
+```bash
+cargo build --release --locked --features load-dynamic \
+  --manifest-path rust_libs/ppocr_rust/Cargo.toml --target-dir build/ppocr
+install -m755 build/ppocr/release/libppocr_rust.so build/libppocr_rust.so
 ```
 
-ARM64 版は x64 上でクロスコンパイルします。先に x64 の静的 Qt をビルドし、`.\scripts\build_static_qt.ps1 -Arch arm64` と `.\build.cmd -Static -Arch arm64` を実行します。Visual Studio の MSVC ARM64 ビルドツールと `rustup target add aarch64-pc-windows-msvc` が必要です。バージョン番号はリポジトリ直下の `VERSION` ファイルから取得します。
+`build/` の実行ファイルはリポジトリの [`models/`](models/) を参照できます。`libonnxruntime.so` が `/usr/lib` と `/usr/local/lib` のどちらにもない場合は、`libonnxruntime.so` の名前でモデルディレクトリに配置してください。
 
-PP-OCR モデルはリポジトリの [models/](models/) にあります（`PP-OCRv6_det_small.onnx` と `PP-OCRv6_rec_small.onnx`）。Snipping Tool OCR はローカルの Windows 11 Snipping Tool のファイルを使い、初回使用時に `%LOCALAPPDATA%\Jietuba\oneocr` へ自動コピーするため、追加のダウンロードは不要です。
+## コントリビューションとライセンス
 
----
+Linux 固有のコードは [`cpp/linux/`](cpp/linux/)、共通の Qt コードは [`cpp/src/`](cpp/src/)、Rust ライブラリは [`rust_libs/`](rust_libs/) にあります。Linux 用のテストには Qt Test、Wayland サーバーの開発ライブラリ、`dbus-run-session` が必要です。CMake に `-DJIETUBA_LINUX_CAPTURE_TESTS=ON` を指定し、すべてのターゲットをビルドしてから `ctest --test-dir build --output-on-failure` を実行します。
 
-<a id="development"></a>
+Issue と Pull Request を歓迎します。キャプチャの問題を報告する際は、ディストリビューション、デスクトップ環境、Wayland または X11 のセッション種別、表示倍率、再現手順を記載してください。[Issue を作成する](https://github.com/qscqsc123/jietuba-linux/issues)。
 
-## 開発とテスト
-
-`.\build.cmd` はビルドしてすべてのテストを実行します。名前が `_desktop` で終わるテストは実際のデスクトップでキーボードとマウスの入力を注入し、グローバルホットキーを登録し、画面をキャプチャするため、実行中はマウスとキーボードに触れないでください。デスクトップを必要としないテストだけを実行するには次のようにします。
-
-```powershell
-$env:PATH = "$PWD\.sdk\6.11.0\msvc2022_64\bin;$env:PATH"
-ctest --test-dir build\msvc -C Release --output-on-failure -E "_desktop$|_windows_parity$"
-```
-
-テストプログラムは一時的なサンドボックスで動作し、お使いの設定、クリップボード履歴、ログを読み書きしません。ほかに分析ビルド（`scripts\check.ps1`：AddressSanitizer、コード分析、リーク検出）とカバレッジ（`scripts\coverage.ps1`）があります。
-
-[C++ CI](.github/workflows/cpp.yml) はすべてのプルリクエストでビルドし、オフスクリーンテストと行カバレッジの確認を行います。デスクトップテストは別に実行し、その失敗はこのチェックをブロックしません。`rust_libs/` の変更時は [Rust CI](.github/workflows/rust.yml) が Rust の単体テストとサードパーティライセンスの再確認を行います。
-
-リリースは [build.yml](.github/workflows/build.yml) で行い、タグは `release-<VERSION ファイルのバージョン>` とします。[lite.yml](.github/workflows/lite.yml) が x64 と ARM64 の軽量版・完全版をビルドし、リリース処理が設定に応じて署名・パッケージ化して、`jietuba_lite-<tag>-<arch>.zip` と `jietuba_pp-<tag>-<arch>.zip` を作成します。
-
----
-
-## ディレクトリ構造
-
-```text
-# プロジェクトルート
-├── README.md / README_zh-CN.md / README_zh-TW.md / README_JA.md / README_KO.md   # 英語・簡体字・繁体字・日本語・韓国語のドキュメント
-├── VERSION                  # バージョン番号（CMake とリリースワークフローが参照）
-├── app.ico                  # アプリと更新機能のアイコン
-├── licenses/                # 配布パッケージに同梱するサードパーティライセンス
-│
-├── cpp/                     # C++（Qt6）実装
-│   ├── src/                 # ソース（<パッケージ>/<モジュール> 構成）
-│   │   ├── annotation/      # 画面注釈 — 全画面を覆う1枚のレイヤー、透過の切り替え、注釈は画面をまたいで移動可
-│   │   ├── barcode/         # QR コード・バーコード認識（zxing-cpp）
-│   │   ├── canvas/          # キャンバス — 編集の中核、元に戻す、レイヤー
-│   │   ├── capture/         # キャプチャ — スクリーンショット、ウィンドウ・要素の検出
-│   │   ├── clipboard/       # クリップボード管理 — 履歴、グループ/クイック起動、インポート/エクスポート、検索
-│   │   ├── core/            # コア — 起動、ログ、リソース、テーマ、国際化、ホットキー
-│   │   ├── gif/             # GIF/MP4 録画、GIF 編集、再生、書き出し
-│   │   ├── ocr/             # Snipping Tool OCR と PP-OCR
-│   │   ├── pin/             # ピン留め — 最前面表示、編集、OCR、翻訳
-│   │   ├── settings/        # 設定の一元管理
-│   │   ├── stitch/          # 長いスクリーンショットの結合
-│   │   ├── text_recognition/ # OCR 結果のレイアウト
-│   │   ├── tools/           # 描画ツール — ペン、矩形、矢印、テキスト、モザイクなど
-│   │   ├── translation/     # 複数プロバイダーの翻訳と読み上げ
-│   │   ├── ui/              # UI コンポーネント、キャプチャ画面、ツールバー、設定画面
-│   │   └── video/           # MP4 録画子プロセス
-│   ├── native/              # rust_libs の C インターフェース（静的リンク）
-│   ├── resources/           # 既定設定、UI 翻訳（XML と .qm）、ログ文言
-│   ├── scripts/             # ビルド、Qt SDK の準備、翻訳のコンパイル
-│   └── tests/               # QtTest のテストと照合データ
-│
-├── rust_libs/               # Rust ライブラリ（cpp/native 経由で C++ に静的リンク）
-│   ├── gifrecorder/         # GIF フレームの保存・再生・合成エンコード
-│   ├── longstitch/          # 長いスクリーンショット結合アルゴリズム
-│   ├── pyclipboard/         # クリップボード操作
-│   ├── ppocr_rust/          # PP-OCR (PaddleOCR) ONNX 認識エンジン
-│   ├── hdrcapture/          # HDR デスクトップキャプチャ
-│   ├── updater/             # メイン EXE だけを置き換える独立した更新機能
-│   └── video_recorder/      # Media Foundation 録画と WASAPI システム音声の取得
-│
-├── models/                  # PP-OCR ONNX モデル（フル版に同梱）
-│   ├── PP-OCRv6_det_small.onnx   # 文字検出モデル (DBNet)
-│   └── PP-OCRv6_rec_small.onnx   # 文字認識モデル (CRNN/CTC)
-│
-└── svg/                     # SVG アイコン
-```
-
-## モジュール詳細
-
-各モジュールの詳細は [docs/MODULES.md](docs/MODULES.md) をご覧ください。
-
----
-
-## ライセンス
-
-著作権と MIT ライセンスは [LICENSE](LICENSE) に、Qt などのサードパーティコンポーネントについては [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md) に記載しています。
+このプロジェクトは、コミュニティが保守する [jietuba](https://github.com/1003129155/jietuba) の Linux 移植版です。[MIT ライセンス](LICENSE)で公開されています。サードパーティのライセンス情報は [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md) を参照してください。

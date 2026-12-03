@@ -1,243 +1,114 @@
 <div align="center">
 
-<img src="svg/%E6%89%98%E7%9B%98.svg" width="128" alt="截圖吧 logo" />
+<img src="svg/%E6%89%98%E7%9B%98.svg" width="96" alt="截圖吧 Linux 版圖示" />
 
-# 截圖吧
+# jietuba-linux
 
-**Windows 截圖、螢幕繪製、OCR、釘圖、翻譯與剪貼簿工具**
+截圖吧 Linux 版，支援截圖、標註、OCR、釘圖、翻譯和螢幕錄影。
 
-[![build](https://img.shields.io/github/actions/workflow/status/1003129155/jietuba/cpp.yml?branch=master2&label=build&style=flat-square)](https://github.com/1003129155/jietuba/actions/workflows/cpp.yml) [![license](https://img.shields.io/github/license/1003129155/jietuba?style=flat-square)](LICENSE) [![release](https://img.shields.io/github/v/release/1003129155/jietuba?style=flat-square)](https://github.com/1003129155/jietuba/releases/latest) ![platform](https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4?style=flat-square)
+[![English](https://img.shields.io/badge/English-555555?style=for-the-badge)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README_zh-CN.md)
+[![繁體中文（目前）](https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-2563eb?style=for-the-badge)](README_zh-TW.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README_JA.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-555555?style=for-the-badge)](README_KO.md)
 
-[下載 Windows 版](https://github.com/1003129155/jietuba/releases/latest) · [從原始碼建置](#source-setup) · [開發與測試](#development)
-
-[简体中文](README_zh-CN.md) | **繁體中文** | [English](README.md) | [日本語](README_JA.md) | [한국어](README_KO.md)
+[Arch 安裝](#install) · [桌面相容性](#desktop-support) · [從原始碼建置](#build)
 
 </div>
 
-## 專案簡介
+## 主要功能
 
-截圖吧是一款免費開源的 Windows 截圖與效率工具，集截圖標註、螢幕繪製、OCR、翻譯、萬物釘圖、螢幕錄影與剪貼簿歷史於一體。打通截圖、釘圖與剪貼簿，截下來的內容隨時找回、隨手再利用。
+- **截圖和標註**。在凍結的畫面上選取範圍，支援的桌面可吸附視窗和控制項。提供畫筆、箭頭、文字、馬賽克、聚光燈、浮水印和智慧擦除工具。可以複製選取範圍或另存新檔。確認複製後會先關閉選取介面，再於背景完成 PNG 編碼和選用的自動儲存。
+- **釘圖和螢幕繪圖**。將截圖或目前的剪貼簿內容釘在螢幕上，可移動、縮放、標註和辨識文字，也可以直接在桌面上繪圖。
+- **捲動長截圖**。手動水平或垂直捲動時，將相鄰且重疊的畫面拼接成長圖。若桌面未授權自動捲動，仍可手動捲動。
+- **GIF 和 MP4 錄影**。錄影可暫停和繼續，停止後可以先預覽，也可以先最小化，稍後再處理。GIF 可修剪開頭和結尾，複製或選定儲存位置後才開始編碼。單次最長 60 秒，MP4 可錄製系統音訊。
+- **辨識文字、翻譯和掃描條碼**。支援離線 OCR、文字翻譯、系統語音朗讀。建置時啟用 ZXing 後可辨識 QR Code 和條碼。
 
-## 截圖 ⇄ 釘圖 ⇄ 剪貼簿，三向互通
+釘圖可使用目前的剪貼簿內容。Linux 版尚未提供剪貼簿歷程記錄。
 
-截完存入歷史，從歷史一鍵釘回螢幕；釘圖繼續標註、取字，再複製回剪貼簿，三者聯動，一氣呵成。
+<a name="install"></a>
 
-- **豐富截圖工具，絲滑操作**：智慧吸附視窗與控制項，十餘種標註工具隨手可用；四向長截圖、自動滾動、多螢幕與混合 DPI、HDR 截圖。
-- **萬物釘圖**：一鍵釘住你需要的內容，文字、圖片、檔案，邊看邊用；縮放、標註、取字、翻譯，隨手完成。
-- **剪貼簿記錄一切**：不只是自己的截圖，任何來源複製即記錄，群組收藏、搜尋篩選、多選拖出，重要內容隨時找回；任何內容都可以直接拖曳到想要的視窗，或者釘在桌面。
-- **流暢又省記憶體**：效能深度最佳化，回應迅速，低階電腦的複雜場景也能流暢執行；實測閒置時常駐記憶體（工作集）可低至約 3 MB，高強度使用時記憶體占用同樣很低。免安裝，解壓即用。
+## 在 Arch Linux 上安裝
 
-由 C++（Qt6）實作，影像處理、剪貼簿、PP-OCR 引擎等核心由 Rust 實作，支援 Windows x86_64 與 ARM64。早期的 Python（PySide6）實作已封存到 [`archive/python`](https://github.com/1003129155/jietuba/tree/archive/python) 分支，不再更新。
+### 安裝預先建置的套件
 
-## 功能一覽
+從 [`dev` 分支](https://github.com/qscqsc123/jietuba-linux/tree/dev)的根目錄下載 `x86_64` 的 `.pkg.tar.zst` 套件，並在下載目錄執行安裝指令。
 
-<table>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="截圖與標註" src="https://github.com/user-attachments/assets/397d6a3a-51a6-4860-9d05-0aed2c7c0429" />
-<p><b>截圖與標註</b><br>智慧辨識視窗和控制項，畫筆、箭頭、序號、馬賽克、聚光燈、浮水印等十餘種標註，隨時復原重做。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="剪貼簿歷史" src="https://github.com/user-attachments/assets/d34ff233-fe7f-49dd-89ae-c5978fa25b5a" />
-<p><b>剪貼簿歷史</b><br>記錄一切，萬物釘圖。群組收藏、搜尋篩選、多選拖出，複製過的內容隨時找回。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="滾動長截圖" src="https://github.com/user-attachments/assets/a179b3e7-d201-4208-b518-81cecc4e9661" />
-<p><b>滾動長截圖</b><br>上下左右四個方向自動拼接，可自動滾動；往回滾只定位不截短，一鍵裁掉多餘部分。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="OCR 文字辨識" src="https://github.com/user-attachments/assets/60a16100-5edc-4543-9a35-daf05b1e244e" />
-<p><b>OCR 文字辨識</b><br>Windows 11 剪取工具 OCR 與 PP-OCR 雙引擎，離線辨識，自動合併換行、整理標點。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img width="100%" alt="釘圖" src="https://github.com/user-attachments/assets/d03e74e7-576b-46eb-8aea-21cc96d6a020" />
-<p><b>萬物釘圖</b><br>一鍵釘在螢幕上，邊看邊用。縮放、標註、取字、翻譯，隨手完成。</p>
-</td>
-<td width="50%" valign="top">
-<img width="100%" alt="GIF 與 MP4 錄製" src="https://github.com/user-attachments/assets/284f09b1-24b2-4569-9bc7-278c3bcd34da" />
-<p><b>GIF / MP4 錄製</b><br>錄製中可標註，GIF 可回放剪輯；MP4 可調影格率與位元速率，可錄系統聲音和滑鼠游標，不錄麥克風。</p>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<p><b>翻譯</b><br>選中文字，一鍵翻譯。支援 DeepL、Google、Azure、Amazon、百度、火山引擎、騰訊雲、有道、DeepSeek 與 OpenAI 相容介面，結果可朗讀。</p>
-</td>
-<td width="50%" valign="top">
-<p><b>螢幕繪製</b><br>直接在螢幕上書寫、標註，邊操作邊講解；白板和游標高亮，讓簡報、教學更直觀。</p>
-</td>
-</tr>
-</table>
+```bash
+sudo pacman -S --needed layer-shell-qt qt6-speech at-spi2-core
+sudo pacman -U ./jietuba-linux-git-r*-x86_64.pkg.tar.zst
+```
 
-還有：
+套件將這三個函式庫列為選用相依套件，但預先建置的程式及控制項吸附輔助程式會連結它們。
 
-- **掃碼**：辨識選區裡的 QR Code 和條碼，一次多個。
-- **全域滑鼠快速鍵**：按住輔助按鍵拖曳，直接截圖、釘圖、辨識文字、翻譯或掃碼（QR Code / 條碼）。
-- **其他**：PDF 匯出、截圖浮水印、延遲截圖、五種介面語言（簡中、繁中、英、日、韓）。
+### 使用 makepkg 建置和安裝
 
----
+```bash
+sudo pacman -S --needed base-devel git
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
+cd jietuba-linux
+makepkg -si
+```
 
-## 下載與使用
+主套件內含 PP-OCR 橋接函式庫和模型，依賴 `onnxruntime-cpu`，並取代舊的獨立套件 `jietuba-linux-ppocr`。主套件也會安裝 Tesseract 及簡體中文和英文的語言資料、Speech Dispatcher 和 eSpeak NG。GIF 和 MP4 錄影需要 `ffmpeg`，若尚未安裝請另外安裝。相依套件清單請見 [PKGBUILD](PKGBUILD)。
 
-1. 開啟 [Releases 下載頁](https://github.com/1003129155/jietuba/releases/latest)，依裝置下載以 `-x64.zip` 或 `-arm64.zip` 結尾的程式套件，無需安裝執行環境。
-2. 完整解壓縮後按兩下其中的 exe 啟動。
+## 快速上手
 
-|  | 完整版 `jietuba_pp-…zip` | 輕量版 `jietuba_lite-…zip` |
-|---|---|---|
-| 套件內容 | `jietuba_pp.exe` 和同層的 `models/` 目錄（都要保留） | 單一 `jietuba_lite.exe` |
-| OCR 引擎 | 剪取工具 OCR + 內建 PP-OCR，不裝系統剪取工具也能辨識 | 預設使用 Windows 11 剪取工具的 OCR，可在設定裡下載 [PP-OCR 元件包](#ppocr-pack) |
-| 適合 | Windows 10，或想要 OCR 開箱即用 | Windows 11，想要體積小 |
+1. 從應用程式選單開啟「截图吧」，或執行 `jietuba-linux`。
+2. 從主視窗或系統匣啟動截圖，在凍結畫面上拖曳選取範圍，再使用工具列標註、複製、儲存或釘圖。
+3. 從系統匣選單或截圖工具列選擇 GIF/MP4 錄影。停止後可先預覽，再複製或儲存。
 
-兩個版本預設自動選擇可用引擎：優先使用 Windows 11 剪取工具 OCR，否則嘗試 PP-OCR；可在設定的「OCR 設定」中手動切換。辨識語種取決於引擎和模型，完整版內建的 PP-OCRv6 small 支援中、英、日。剪取工具版本低於 11.2308（沒有「文字操作」）或未安裝剪取工具時，輕量版需要可用的剪取工具 OCR 或 PP-OCR 元件包才能辨識文字。
+在截圖編輯器中，`Ctrl+C` 可複製選取範圍，`Ctrl+S` 可儲存。全域與應用程式內的快速鍵可在「設定 → 快速鍵」中調整。預設設定檔為 `~/.config/jietuba-linux/settings.ini`，若已設定 `$XDG_CONFIG_HOME`，就會使用對應目錄。
 
-> [!NOTE]
-> 透過瀏覽器下載後，Windows 可能顯示執行警告。出現提示時，按「更多資訊」，再選擇「仍要執行」即可啟動。
+在截圖設定中啟用全螢幕十字線後，選取範圍時定位線會跟著滑鼠移動。啟用「包含滑鼠游標」後，只有截圖當下的游標位置在選取範圍內，匯出的影像才會包含游標。
 
-> [!WARNING]
-> 兩個版本共用設定和剪貼簿歷史，可以互相換用，但不要同時執行，預設快速鍵會衝突。
+<a name="desktop-support"></a>
 
-> [!TIP]
-> 設定預設保存在 `%APPDATA%\Jietuba\settings.ini`。在 exe 旁放一個 `settings.ini`（空檔案也可以），程式就改用它，複製程式資料夾即可帶走設定。截圖儲存資料夾、剪貼簿歷史位置、開機自動啟動這類只對本機有意義的項目仍留在登錄檔；剪貼簿歷史預設在 `%APPDATA%\pyclipboard`，可在設定的「剪貼簿」頁更換位置。
+## 桌面相容性
 
-### 更新
+| 環境或功能 | 使用條件 |
+| --- | --- |
+| X11 | 建置時啟用 X11 支援即可直接擷取畫面。 |
+| KDE Plasma Wayland | 優先嘗試 KWin ScreenShot2。建議從應用程式選單啟動已安裝的程式，讓 KWin 辨識桌面項目。視窗吸附使用凍結畫面時記錄的位置，支援分數縮放。控制項吸附也需要目標應用程式支援 AT-SPI。 |
+| 其他 Wayland 桌面 | 優先使用合成器支援的擷取協定，也可退回 XDG ScreenCast 入口介面和 PipeWire。出現授權對話框時，請選擇要擷取的顯示器。選擇器或串流無法使用時，請檢查桌面對應的入口介面後端與 GStreamer 的 PipeWire 外掛。 |
+| 全域快速鍵及自動捲動 | 全域快速鍵依賴桌面的 GlobalShortcuts 入口介面。若快速鍵無法使用，可改用主視窗或系統匣。自動捲動需要授權遠端輸入，並在對話框選擇長截圖所在的顯示器。也可手動捲動。 |
+| 錄影 | GIF 和 MP4 需要 `ffmpeg`。MP4 系統音訊需要 PulseAudio 或 PipeWire 的 PulseAudio 相容服務，以及 GStreamer 音訊外掛。 |
 
-首次安裝包含更新器的版本後，可在**關於 → 檢查更新 → 一鍵更新並重新啟動**中升級。更新器下載符合架構的 GitHub Release ZIP，僅替換主 EXE 後重新啟動；保留設定、剪貼簿歷史、模型和其他檔案。錄製、匯出或背景儲存未結束時保留下載結果，結束工作後重試。最近一次主程式備份保存在 `.jietuba-update/` 中，詳見[更新器復原說明](rust_libs/updater/README.md)。2.1.8 之前的 Python 版一鍵更新後會換成 C++ 實作，設定、剪貼簿歷史和模型照常保留。
+## OCR、翻譯和朗讀
 
-<a id="ppocr-pack"></a>
+- **OCR**。在「設定 → 截圖 → OCR」為截圖和捲動長截圖選用 PP-OCR 或 Tesseract。自動模式優先使用可用的 PP-OCR。釘圖辨識、全域框選 OCR 和截圖翻譯使用 Tesseract，請安裝相應的語言資料。
+- **翻譯**。可以設定 DeepL、Google Cloud Translation、有道或 LibreTranslate。「測試連線」會向目前的服務傳送 `Hello, world!`。OCR 在本機執行，翻譯會將文字傳送給你設定的服務，也可以使用自行架設的 LibreTranslate。
+- **朗讀**。可以朗讀 OCR 結果、原文和譯文。Speech Dispatcher 提供系統語音清單，可分別設定原文和譯文的語音。
 
-### PP-OCR 元件包（輕量版）
-
-輕量版帶 PP-OCR 的前後處理，但不帶 ONNX Runtime 和模型。可在設定的「管理 PP-OCR 模型」中下載：模型從 ModelScope 取得，ONNX Runtime 從微軟發行的 `onnxruntime` wheel 中提取，下載來源包括 PyPI 和鏡像站；下載後依內建清單驗證檔案大小與雜湊。支援 PP-OCRv6、PP-OCRv5 和多種語種辨識模型，也可以新增本地 ONNX 檔案。下載、新增、切換都不用重新啟動。
-
-也可以手動放進 exe 旁的 `models/` 目錄：`PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`（存放庫的 [models/](models/) 裡就有）和 ONNX Runtime 1.24 及以上的純 CPU 版 `onnxruntime.dll`。
-
-## 程式碼簽章政策
-
-Windows 發行套件中的 `jietuba_pp.exe` 和 `jietuba_lite.exe` 均由 GitHub Actions 從本存放庫 [cpp/](cpp/) 的 C++ 原始碼建置。發行流程支援透過 SignPath 進行程式碼簽章；是否簽章取決於該次建置組態，請以具體發行套件的 EXE 數位簽章和發行說明為準。
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- 提交者、審查者、核准者：[@1003129155](https://github.com/1003129155)
-- 外部貢獻透過 Pull Request 提交，經維護者審核後才會合併。
-
-<a id="privacy"></a>
-
-### 隱私說明
-
-截圖、OCR、標註、螢幕錄影和剪貼簿歷史在本機處理和保存。所有連線功能均需你手動觸發，程式不會自動連線。具體包括：
-
-- 日常截圖、OCR 辨識和剪貼簿記錄不需要上傳內容；使用 PP-OCR 前需準備好本地模型和執行階段程式庫。
-- 翻譯時，待翻譯文字會傳送到設定中選定的服務，並使用你設定的憑證；該服務的隱私權政策適用。自訂 OpenAI 相容介面也可以指向本機服務，此時文字傳送到該本地端點。
-- 在**關於 → 檢查更新**中檢查或安裝更新時，程式會存取 GitHub 取得版本資訊並下載發行套件。
-- 在「管理 PP-OCR 模型」中下載模型或執行階段程式庫時，會存取 ModelScope、PyPI 或內建清單中的鏡像來源；這些請求用於下載元件，不上傳待辨識圖片。
-- 在翻譯設定中測試連線或取得模型清單時，會請求你設定的服務端點。連線測試傳送固定範例文字；取得模型清單不傳送剪貼簿內容。
-
----
-
-<a id="source-setup"></a>
+<a name="build"></a>
 
 ## 從原始碼建置
 
-需要 Visual Studio 的「使用 C++ 的桌面開發」（含 CMake）、Rust MSVC 工具鏈和 Qt 6.11 的 MSVC SDK。在 `cpp/` 目錄下用 PowerShell 執行：
+需要 Qt 6.8 或更新版本（Widgets、SVG、D-Bus、Concurrent、Network 和 Multimedia）、CMake 3.24 或更新版本、支援 C++20 的 C/C++ 工具鏈、Rust/Cargo、`pkg-config`、GStreamer 開發函式庫（core、app 和 video），以及 Wayland 用戶端開發函式庫與 `wayland-scanner`。可在設定 CMake 前依需求安裝 X11、Tesseract、ZXing、Speech Dispatcher、AT-SPI 或 layer-shell-qt 的開發套件。
 
-```powershell
-python -m venv .tools
-.\.tools\Scripts\python.exe -m pip install py7zr==1.1.4
-.\.tools\Scripts\python.exe scripts\install_qt.py   # 下載 Qt SDK 到 .sdk/
-.\build.cmd                                         # 編譯、測試並部署到 dist/Release
+```bash
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
+cd jietuba-linux
+cargo fetch --manifest-path cpp/linux/native_smart_erase/Cargo.toml
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target jietuba_linux_ui_preview --parallel
+./build/jietuba_linux_ui_preview
 ```
 
-已有 Qt6 MSVC x64 SDK 時，用 `.\scripts\build.ps1 -QtRoot C:\Qt\6.11.0\msvc2022_64`；`-SkipTests` 跳過測試，`-Configuration Debug` 建置 Debug 版，建置完執行 `run.cmd` 即可。
+若要在自行建置的版本中使用 PP-OCR，請準備 ONNX Runtime 1.24 或更新版本，並建置橋接函式庫。
 
-發行用的單一檔案版靜態連結 Qt 和 MSVC 執行階段程式庫，無需另行安裝這兩項；OCR 所需模型與 ONNX Runtime 見上方元件包說明。先用 `.\scripts\build_static_qt.ps1` 從 Qt 官方原始碼建置一份靜態 SDK，再建置：
-
-```powershell
-.\build.cmd -Static          # 輕量版：dist/Release-static/jietuba_lite.exe
-.\build.cmd -Static -Full    # 完整版：dist/Release-static-full/jietuba_pp.exe，內嵌 ONNX Runtime，附預設 PP-OCR 模型
+```bash
+cargo build --release --locked --features load-dynamic \
+  --manifest-path rust_libs/ppocr_rust/Cargo.toml --target-dir build/ppocr
+install -m755 build/ppocr/release/libppocr_rust.so build/libppocr_rust.so
 ```
 
-ARM64 版在 x64 上交叉編譯：先建置好 x64 靜態 Qt，再執行 `.\scripts\build_static_qt.ps1 -Arch arm64` 和 `.\build.cmd -Static -Arch arm64`，需要 Visual Studio 的 MSVC ARM64 建置工具和 `rustup target add aarch64-pc-windows-msvc`。版本號取自存放庫根目錄的 `VERSION` 檔案。
+`build/` 裡的執行檔可找到儲存庫的 [`models/`](models/) 目錄。如果 `libonnxruntime.so` 不在 `/usr/lib` 或 `/usr/local/lib`，請以 `libonnxruntime.so` 為檔名放入該模型目錄。
 
-PP-OCR 模型放在存放庫的 [models/](models/) 目錄中，包括 `PP-OCRv6_det_small.onnx` 和 `PP-OCRv6_rec_small.onnx`。剪取工具 OCR 所需檔案取自本機的 Windows 11 剪取工具，首次使用時自動複製到 `%LOCALAPPDATA%\Jietuba\oneocr`，不需要另外下載。
+## 貢獻與授權
 
----
+Linux 專用程式碼位於 [`cpp/linux/`](cpp/linux/)，共用 Qt 程式碼位於 [`cpp/src/`](cpp/src/)，Rust 函式庫位於 [`rust_libs/`](rust_libs/)。執行 Linux 測試需要 Qt Test、Wayland 伺服器端開發函式庫及 `dbus-run-session`。設定 CMake 時加上 `-DJIETUBA_LINUX_CAPTURE_TESTS=ON`，建置所有目標後執行 `ctest --test-dir build --output-on-failure`。
 
-<a id="development"></a>
+歡迎提出 Issue 或 Pull Request。回報截圖問題時，請附上發行版、桌面環境、Wayland 或 X11 工作階段類型、顯示縮放比例和重現步驟。[提出 Issue](https://github.com/qscqsc123/jietuba-linux/issues)。
 
-## 開發與測試
-
-`.\build.cmd` 會編譯並執行全部測試，其中名稱以 `_desktop` 結尾的測試會在真實桌面上注入鍵鼠、註冊全域快速鍵、截圖，執行期間不要操作滑鼠和鍵盤。只執行不需要桌面的測試：
-
-```powershell
-$env:PATH = "$PWD\.sdk\6.11.0\msvc2022_64\bin;$env:PATH"
-ctest --test-dir build\msvc -C Release --output-on-failure -E "_desktop$|_windows_parity$"
-```
-
-測試程式都在臨時沙盒裡執行，不會讀寫本機的設定、剪貼簿歷史和日誌。另有分析建置（`scripts\check.ps1`：AddressSanitizer、程式碼分析、洩漏偵測）和涵蓋率（`scripts\coverage.ps1`）。
-
-[C++ CI](.github/workflows/cpp.yml) 在每個 PR 上編譯、執行離屏測試並檢查行涵蓋率；桌面測試另行執行，其失敗不阻斷該檢查。改到 `rust_libs/` 時，[Rust CI](.github/workflows/rust.yml) 執行 Rust 單元測試並複查第三方授權。
-
-發行由 [build.yml](.github/workflows/build.yml) 完成：標籤必須是 `release-<VERSION 檔案裡的版本>`；[lite.yml](.github/workflows/lite.yml) 建置輕量版和完整版（x64 與 ARM64），再由發行流程按組態簽章、封裝，分別產生 `jietuba_lite-<tag>-<arch>.zip` 和 `jietuba_pp-<tag>-<arch>.zip`。
-
----
-
-## 目錄結構總覽
-
-```text
-# 專案根目錄
-├── README.md / README_zh-CN.md / README_zh-TW.md / README_JA.md / README_KO.md   # 英文、簡中、繁中、日文、韓文說明文件
-├── VERSION                  # 版本號，CMake 與發行流程都讀它
-├── app.ico                  # 程式與更新器圖示
-├── licenses/                # 發行套件附帶的第三方授權
-│
-├── cpp/                     # C++（Qt6）實作
-│   ├── src/                 # 原始碼，按 <套件>/<模組> 組織
-│   │   ├── annotation/      # 螢幕即時標註 — 一層蓋住所有螢幕、穿透切換、標註可跨螢幕拖動
-│   │   ├── barcode/         # QR Code/條碼辨識（zxing-cpp）
-│   │   ├── canvas/          # 畫布 — 圖形編輯核心、復原、圖層
-│   │   ├── capture/         # 截圖擷取 — 螢幕截圖、視窗與元素辨識
-│   │   ├── clipboard/       # 剪貼簿管理 — 歷史、群組/快速啟動、匯入匯出、搜尋
-│   │   ├── core/            # 核心 — 啟動引導、日誌、資源、主題、國際化、快速鍵
-│   │   ├── gif/             # GIF/MP4 錄製、GIF 編輯、回放、匯出
-│   │   ├── ocr/             # 剪取工具 OCR 與 PP-OCR
-│   │   ├── pin/             # 釘圖 — 置頂、編輯、OCR、翻譯
-│   │   ├── settings/        # 統一設定管理
-│   │   ├── stitch/          # 長截圖拼接
-│   │   ├── text_recognition/ # OCR 結果排版
-│   │   ├── tools/           # 繪圖工具 — 筆、矩形、箭頭、文字、馬賽克等
-│   │   ├── translation/     # 多提供商翻譯與朗讀
-│   │   ├── ui/              # 介面元件、截圖視窗、工具列、設定視窗
-│   │   └── video/           # MP4 錄製子處理程序
-│   ├── native/              # rust_libs 的 C 介面，靜態連結
-│   ├── resources/           # 預設設定、介面翻譯（XML 與 .qm）、日誌文案
-│   ├── scripts/             # 建置、Qt SDK 準備、翻譯編譯
-│   └── tests/               # QtTest 測試與對照資料
-│
-├── rust_libs/               # Rust 程式庫原始碼，由 C++ 透過 cpp/native 靜態連結
-│   ├── gifrecorder/         # GIF 影格儲存、回放與合成編碼
-│   ├── longstitch/          # 長截圖拼接演算法
-│   ├── pyclipboard/         # 剪貼簿底層操作
-│   ├── ppocr_rust/          # PP-OCR (PaddleOCR) ONNX 辨識引擎
-│   ├── hdrcapture/          # HDR 桌面截圖
-│   ├── updater/             # 只替換主 EXE 的獨立更新器
-│   └── video_recorder/      # Media Foundation 錄製與 WASAPI 系統聲音採集
-│
-├── models/                  # PP-OCR ONNX 模型（完整版隨套件發行）
-│   ├── PP-OCRv6_det_small.onnx   # 文字偵測模型 (DBNet)
-│   └── PP-OCRv6_rec_small.onnx   # 文字辨識模型 (CRNN/CTC)
-│
-└── svg/                     # SVG 圖示資源
-```
-
-## 模組詳細說明
-
-各模組的詳細說明見 [docs/MODULES.md](docs/MODULES.md)。
-
----
-
-## 授權
-
-版權和 MIT 授權見 [LICENSE](LICENSE)；Qt 與其他第三方元件的說明見 [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md)。
+本專案是基於 [jietuba](https://github.com/1003129155/jietuba) 的社群維護 Linux 移植版，採用 [MIT 授權條款](LICENSE)。第三方授權請見 [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md)。

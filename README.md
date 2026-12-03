@@ -1,171 +1,114 @@
 <div align="center">
 
-<img src="svg/%E6%89%98%E7%9B%98.svg" width="128" alt="jietuba logo" />
+<img src="svg/%E6%89%98%E7%9B%98.svg" width="96" alt="jietuba-linux logo" />
 
 # jietuba-linux
 
-**截图、屏幕标注、OCR、贴图、翻译工具 - Linux 移植版**
+Screenshot, annotation, OCR, pinning, translation, and screen recording for Linux.
 
-[![license](https://img.shields.io/github/license/1003129155/jietuba?style=flat-square)](LICENSE) ![platform](https://img.shields.io/badge/Linux-x64-orange?style=flat-square)
+[![English (current)](https://img.shields.io/badge/English-2563eb?style=for-the-badge)](README.md)
+[![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README_zh-CN.md)
+[![繁體中文](https://img.shields.io/badge/%E7%B9%81%E9%AB%94%E4%B8%AD%E6%96%87-555555?style=for-the-badge)](README_zh-TW.md)
+[![日本語](https://img.shields.io/badge/%E6%97%A5%E6%9C%AC%E8%AA%9E-555555?style=for-the-badge)](README_JA.md)
+[![한국어](https://img.shields.io/badge/%ED%95%9C%EA%B5%AD%EC%96%B4-555555?style=for-the-badge)](README_KO.md)
 
-基于 [jietuba](https://github.com/1003129155/jietuba) 的 Linux 原生移植版本
+[Install on Arch](#install) · [Desktop compatibility](#desktop-support) · [Build from source](#build)
 
 </div>
 
-## 概述
+## Features
 
-jietuba-linux 是将 Windows 版 jietuba 移植到 Linux 平台的原生版本，提供截图标注、屏幕绘制、OCR 文字识别、贴图、翻译等功能。
+- **Capture and annotate** with a frozen selection, window and control snapping where supported, and tools for drawing, arrows, text, mosaic, spotlight, watermarks, and smart erase. Copy a selection or save it to a file. Copying a screenshot closes the selection before PNG encoding and optional auto-save finish in the background.
+- **Pin images and draw on screen**. Keep a screenshot or the current clipboard content visible while you work. Move, resize, annotate, or run OCR on a pin. Use screen annotation to draw over the desktop.
+- **Scroll capture** stitches overlapping views as you scroll vertically or horizontally. Switch to manual scrolling if the desktop denies automatic input.
+- **Record GIF or MP4** with pause and resume. Stop to preview the recording and optionally minimize it for later. GIF previews support trimming. Encoding starts when you copy or choose a save location. Recordings are capped at 60 seconds, and MP4 can include system audio.
+- **Extract text, translate, or scan codes**. Use local OCR, translate selected text, read it aloud with system voices, or detect QR codes and barcodes when ZXing is available.
 
-## 主要特性
+Pinning works with the current clipboard contents. Clipboard history is not available in the Linux port yet.
 
-- **完整的截图工具集**：智能选区（窗口/元素识别）、丰富的标注工具（画笔、箭头、文字、马赛克、聚光灯等）
-- **高精度 OCR**：支持 PP-OCR（95%+ 中文识别率）和 Tesseract，可自由切换
-- **贴图功能**：一键将截图或图片钉在屏幕上，支持缩放、标注、文字识别
-- **长截图**：支持自动滚动拼接，四个方向均可操作
-- **屏幕录制**：支持 GIF 和 MP4 格式，可选硬件加速
-- **翻译功能**：集成多种翻译服务（DeepL、Google、有道等）
+<a name="install"></a>
 
-## 系统要求
+## Install on Arch Linux
 
-### 必需依赖
-- Qt6 (>= 6.5)
-- CMake (>= 3.21)
-- C++20 编译器
-- Rust toolchain (>= 1.70)
-- Tesseract OCR
+### Use the prebuilt package
 
-### 可选依赖（推荐）
-- **ONNX Runtime** (>= 1.24) - 启用 PP-OCR 高精度识别
-- FFmpeg - 视频录制支持
+Download the `x86_64` `.pkg.tar.zst` file from the root of the [`dev` branch](https://github.com/qscqsc123/jietuba-linux/tree/dev) and install it from the download directory.
 
-### Arch Linux
 ```bash
-sudo pacman -S qt6-base qt6-multimedia cmake rust tesseract onnxruntime-cpu ffmpeg
+sudo pacman -S --needed layer-shell-qt qt6-speech at-spi2-core
+sudo pacman -U ./jietuba-linux-git-r*-x86_64.pkg.tar.zst
 ```
 
-### Ubuntu/Debian
-```bash
-sudo apt install qt6-base-dev qt6-multimedia-dev cmake rustc tesseract-ocr libonnxruntime-dev ffmpeg
-```
+The prebuilt binary and its control-snapping helper link against these three libraries, even though the package metadata lists them as optional.
 
-## 快速安装（Arch Linux）
-
-在 `dev` 分支的仓库根目录构建并安装：
+### Build and install with makepkg
 
 ```bash
+sudo pacman -S --needed base-devel git
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
+cd jietuba-linux
 makepkg -si
 ```
 
-主包内置 PP-OCR 桥接库和两个识别模型，pacman 会安装 `onnxruntime-cpu`。如果已安装旧的独立扩展 `jietuba-linux-ppocr`，升级时按提示同意替换即可。
+The package includes the PP-OCR bridge and models, depends on `onnxruntime-cpu`, and replaces the old `jietuba-linux-ppocr` add-on. It also installs Tesseract with English and Simplified Chinese data, Speech Dispatcher, and eSpeak NG. For GIF and MP4 recording, install `ffmpeg` if it is missing. The [PKGBUILD](PKGBUILD) lists package dependencies.
 
-安装后可在应用菜单中搜索“截图吧”。如需桌面快捷方式，可通过桌面环境的应用菜单将“截图吧”添加到桌面。
+## First capture
 
-## 从源码编译
+1. Launch **截图吧** from the application menu or run `jietuba-linux`.
+2. Start a screenshot from the main window or the tray icon. Drag over the frozen screen to select a region, then annotate, copy, save, or pin it from the toolbar.
+3. To record, choose GIF/MP4 from the tray menu or the capture toolbar. After stopping, use the preview to check the result before copying or saving it.
 
-### 1. 克隆仓库
+In the capture editor, `Ctrl+C` copies the selection and `Ctrl+S` saves it. Change global and in-app bindings in **Settings → Shortcuts**. Settings are stored in `~/.config/jietuba-linux/settings.ini` by default, under `$XDG_CONFIG_HOME` when set.
+
+In screenshot settings, enable full-screen crosshairs to follow the pointer while selecting. With **Include mouse cursor** enabled, the exported image includes the pointer only if its position at capture time falls inside the selection.
+
+<a name="desktop-support"></a>
+
+## Desktop compatibility
+
+| Environment or feature | What to check |
+| --- | --- |
+| X11 | Capture uses X11 directly when the build includes X11 support. |
+| KDE Plasma on Wayland | Capture first tries KWin ScreenShot2. Launch the packaged app from the application menu so KWin can identify its desktop entry. Window snapping uses window positions captured when the screen was frozen, including fractional scaling. Control snapping also needs AT-SPI support from the target app. |
+| Other Wayland desktops | Capture uses supported compositor protocols when available, then falls back to the XDG ScreenCast portal with PipeWire. If prompted, choose the display to capture. Install the portal backend for your desktop and the GStreamer PipeWire plugin if the picker or stream fails. |
+| Global shortcuts and automatic scrolling | Global bindings depend on the desktop's GlobalShortcuts portal. Use the main window or tray when a binding is unavailable. Automatic scrolling needs remote input permission and the correct display selected in the portal dialog. Manual scrolling is also available. |
+| Recording | Install `ffmpeg` for GIF and MP4. MP4 system audio needs PulseAudio or PipeWire's PulseAudio compatibility service and the GStreamer audio plugins. |
+
+## OCR, translation, and speech
+
+- **OCR**. Choose PP-OCR or Tesseract for screenshots and scroll captures in the **Screenshot** settings under **OCR**. Auto mode prefers PP-OCR when available. Pin OCR, the global region OCR action, and screenshot translation use Tesseract. Install the relevant Tesseract language data for the text you need to read.
+- **Translation**. Configure DeepL, Google Cloud Translation, Youdao, or LibreTranslate. Connection testing sends `Hello, world!` to the configured service. OCR runs locally. Translation sends the text to the configured service, which can also be a self-hosted LibreTranslate instance.
+- **Speech**. OCR and translation results can be read aloud. Speech Dispatcher enumerates system voices, and speech settings let you choose voices for the source and translation separately.
+
+<a name="build"></a>
+
+## Build from source
+
+Install Qt 6.8 or newer (Widgets, SVG, D-Bus, Concurrent, Network, and Multimedia), CMake 3.24 or newer, a C/C++ toolchain with C++20 support, Rust/Cargo, `pkg-config`, GStreamer development libraries (core, app, and video), and Wayland client development libraries with `wayland-scanner`. Install development packages for X11, Tesseract, ZXing, Speech Dispatcher, AT-SPI, or layer-shell-qt as needed before configuring CMake.
+
 ```bash
-git clone https://github.com/qscqsc123/jietuba-linux.git
+git clone --branch dev https://github.com/qscqsc123/jietuba-linux.git
 cd jietuba-linux
+cargo fetch --manifest-path cpp/linux/native_smart_erase/Cargo.toml
+cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target jietuba_linux_ui_preview --parallel
+./build/jietuba_linux_ui_preview
 ```
 
-### 2. 编译 Rust 库（PP-OCR）
+To enable PP-OCR in a source build, install ONNX Runtime 1.24 or newer and build the bridge.
+
 ```bash
-cd rust_libs/ppocr_rust
-cargo build --release --locked --features load-dynamic
-sudo mkdir -p /usr/lib/jietuba
-sudo cp ../../rust_libs/target/release/libppocr_rust.so /usr/lib/jietuba/
-cd ../..
+cargo build --release --locked --features load-dynamic \
+  --manifest-path rust_libs/ppocr_rust/Cargo.toml --target-dir build/ppocr
+install -m755 build/ppocr/release/libppocr_rust.so build/libppocr_rust.so
 ```
 
-### 3. 编译 C++ 程序
-```bash
-cd cpp
-mkdir -p build && cd build
-cmake ..
-make -j$(nproc)
-```
+The executable in `build/` can find the repository's [`models/`](models/) directory. If `libonnxruntime.so` is outside `/usr/lib` and `/usr/local/lib`, make it available in that model directory as `libonnxruntime.so`.
 
-### 4. 安装
-```bash
-# 安装主程序
-mkdir -p ~/.local/bin
-cp jietuba_linux_ui_preview ~/.local/bin/jietuba-linux
+## Contributing and license
 
-# 安装 PP-OCR 模型（首次使用）
-sudo mkdir -p /usr/share/jietuba/models
-sudo cp ../../models/*.onnx /usr/share/jietuba/models/
-```
+Linux-specific code is in [`cpp/linux/`](cpp/linux/), the shared Qt code is in [`cpp/src/`](cpp/src/), and the Rust libraries are in [`rust_libs/`](rust_libs/). To enable Linux tests, install Qt Test and the Wayland server development library, make sure `dbus-run-session` is available, and configure CMake with `-DJIETUBA_LINUX_CAPTURE_TESTS=ON`. Build all targets and run `ctest --test-dir build --output-on-failure`.
 
-### 5. 运行
-```bash
-jietuba-linux
-```
+Issues and pull requests are welcome. When reporting a capture issue, include your distribution, desktop environment, Wayland or X11 session type, display scaling, and steps to reproduce it. [Open an issue](https://github.com/qscqsc123/jietuba-linux/issues).
 
-## 冻结截图与框选
-
-触发截图后，在冻结画面上框选。KDE Wayland 的窗口吸附使用截图时记录的窗口位置。开启分数缩放时，命中检测保留 KWin 的小数逻辑坐标。控件吸附还需要目标窗口响应系统无障碍查询。启用全屏十字线后，定位线在框选时跟随当前鼠标。启用「包含鼠标指针」后，导出的图片只包含落在选区内的截图时指针。
-
-## OCR 引擎说明
-
-### PP-OCR（推荐）
-- **精度**：95%+ 中文识别率
-- **速度**：2-3 秒
-- **依赖**：需要安装 `onnxruntime` 和模型文件
-- **模型位置**：`/usr/share/jietuba/models/`
-
-### Tesseract
-- **精度**：60-75% 中文识别率
-- **速度**：较慢（8秒+）
-- **依赖**：系统自带 Tesseract
-
-### 切换引擎
-打开设置 → 截图 → OCR 设置，选择：
-- **自动选择**：优先使用 PP-OCR（如果可用）
-- **PP-OCR (高精度)**：强制使用 PP-OCR
-- **Tesseract**：使用系统 Tesseract
-
-## 翻译和朗读
-
-设置 → 翻译里的「测试连接」会用当前表单配置翻译固定样例 `Hello, world!`，并显示结果。截图翻译窗口可分别朗读原文和译文，文字识别窗口可朗读识别结果。选中文字时朗读所选内容。
-
-「朗读」设置可独立选择原文和译文的系统语音，并调整语速和音量。「加载语音」会从 Speech Dispatcher 读取本机语音。Arch 主包会安装 Speech Dispatcher 和 eSpeak NG。
-
-## 技术架构
-
-- **C++/Qt6**：主程序和 UI
-- **Rust**：PP-OCR 引擎、图像处理核心
-- **CMake**：构建系统
-
-## 配置文件
-
-设置保存在：`~/.config/jietuba-linux/settings.ini`
-
-## 已知问题
-
-- Wayland 支持仍在完善中，建议使用 X11
-- 部分桌面环境可能需要手动配置全局快捷键
-
-## 上游项目
-
-本项目基于 [jietuba](https://github.com/1003129155/jietuba) Windows 版本移植。
-
-原始项目作者：[1003129155](https://github.com/1003129155)
-
-## 许可证
-
-Apache License 2.0 - 详见 [LICENSE](LICENSE) 文件
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request！
-
----
-
-**注意**：这是社区维护的 Linux 移植版本，非官方版本。
-<img width="100%" alt="OCR" src="https://github.com/user-attachments/assets/60a16100-5edc-4543-9a35-daf05b1e244e" />
-<p><b>OCR</b><br>Windows 11 Snipping Tool OCR and PP-OCR, offline; wrapped lines are joined and punctuation tidied.</p>
-</td>
-</tr>
-## License
-
-Copyright and the MIT license are in [LICENSE](LICENSE); Qt and other third-party components are described in [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md).
+This community-maintained Linux port is based on [jietuba](https://github.com/1003129155/jietuba). The project is licensed under the [MIT License](LICENSE). Third-party notices are listed in [THIRD-PARTY-NOTICES.md](cpp/THIRD-PARTY-NOTICES.md).
