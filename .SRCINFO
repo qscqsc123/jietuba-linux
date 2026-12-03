@@ -1,6 +1,6 @@
 pkgbase = jietuba-linux-git
 	pkgdesc = Screenshot, annotation, OCR, pin, and recording tool (Linux port)
-	pkgver = r615.a0a914a
+	pkgver = r617.403a52e
 	pkgrel = 1
 	url = https://github.com/qscqsc123/jietuba-linux
 	arch = x86_64
