@@ -566,12 +566,19 @@ int main(int argc, char **argv) {
         prefs.setWatermarkText("WATERMARK"); prefs.sync();
         LinuxSettings saved(prefs.fileName()); auto *screen=app.primaryScreen(); const QRect crop(60,60,320,180);
         QImage raw(crop.size(),QImage::Format_RGB32); raw.fill(Qt::white);
-        CapturePreview win(raw,&saved); win.setOverlayMode([]{}); win.configureRegionCapture(screen,crop,raw);
+        CapturePreview win(raw,&saved); win.setOverlayMode([&win] { win.withdrawOverlay(); }); win.configureRegionCapture(screen,crop,raw);
         win.prepareOverlayOnScreen(screen); win.showPreparedOverlay(); QTest::qWait(10);
+        app.clipboard()->clear();
+        QSignalSpy clipboardChanged(app.clipboard(), &QClipboard::dataChanged);
         win.findChild<jietuba::Toolbar *>()->confirm_btn->click();
+        if (win.isVisible() || !clipboardChanged.isEmpty()
+            || !QTest::qWaitFor([&] { return app.clipboard()->mimeData() && app.clipboard()->mimeData()->hasFormat("image/png"); }))
+            return fail("confirm did not close the overlay before clipboard delivery");
         const auto *mime=QApplication::clipboard()->mimeData(); const auto path=out.filePath("delivery.png");
+        QFile savedPng(path);
         const QImage final=QImage(path).convertToFormat(QImage::Format_RGB32);
         if(!mime->hasImage() || !mime->urls().contains(QUrl::fromLocalFile(path)) || final==raw || final.size()!=raw.size()
+            || !savedPng.open(QIODevice::ReadOnly) || savedPng.readAll()!=mime->data("image/png")
             || QImage(out.filePath("delivery_original.png")).convertToFormat(QImage::Format_RGB32)!=raw
             || QImage::fromData(mime->data("image/png")).convertToFormat(QImage::Format_RGB32)!=final) return fail("clipboard, watermark or original pixels differ");
         QPointer<LinuxOcrResultWindow> ocr=new LinuxOcrResultWindow(raw,nullptr,[](const QImage &){return LinuxOcrResult{"direct OCR","en",{}};},true);

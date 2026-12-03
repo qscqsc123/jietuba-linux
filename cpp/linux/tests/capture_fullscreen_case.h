@@ -89,7 +89,7 @@ inline int runFullscreenCaptureCase(QApplication &app) {
             auto *view=dynamic_cast<PreviewView *>(editor->findChild<QGraphicsView *>());
             if(!view || view->regionCapture || !QTest::qWaitFor([&]{return view->viewport()->size()==screen->size();},2000)) return std::fprintf(stderr,"Fullscreen check failed at line %d\n",__LINE__),false;
             if(!view->canvas || view->canvas->background->boundingRect().size()!=QSizeF(nativeSizes.value(screen->name()))) return std::fprintf(stderr,"Fullscreen check failed at line %d\n",__LINE__),false;
-            const QRect logical(60,60,160,100);
+            const QRect logical = attempt == 1 ? QRect(QPoint(2, 2), screen->size() - QSize(4, 4)) : QRect(60,60,160,100);
             QTest::mousePress(view->viewport(),Qt::LeftButton,Qt::NoModifier,logical.topLeft());
             QTest::mouseMove(view->viewport(),logical.topLeft()+QPoint(logical.width(),logical.height()));
             if(attempt==0) {
@@ -112,8 +112,22 @@ inline int runFullscreenCaptureCase(QApplication &app) {
         auto *editor=editors.first(); auto *view=editor->findChild<QGraphicsView *>();
         auto *toolbar=editor->findChild<jietuba::Toolbar *>();
         if(attempt==1) {
-            app.clipboard()->clear(); toolbar->confirm_btn->click();
-            if(!app.clipboard()->mimeData()->hasFormat("image/png")) return std::fprintf(stderr,"Fullscreen check failed at line %d\n",__LINE__),false;
+            const auto expected = static_cast<LinuxAnnotationCanvas *>(editor)->result().convertToFormat(QImage::Format_ARGB32);
+            app.clipboard()->setText(QStringLiteral("waiting for fullscreen screenshot"));
+            QSignalSpy clipboardChanged(app.clipboard(), &QClipboard::dataChanged);
+            QElapsedTimer confirm;
+            confirm.start();
+            toolbar->confirm_btn->click();
+            const auto returned = confirm.elapsed();
+            if (editor->isVisible() || !clipboardChanged.isEmpty()
+                || !QTest::qWaitFor([&] {
+                    return !clipboardChanged.isEmpty() && app.clipboard()->mimeData() && app.clipboard()->mimeData()->hasFormat("image/png");
+                }, 4000))
+                return std::fprintf(stderr,"Fullscreen check failed at line %d\n",__LINE__),false;
+            std::fprintf(stderr, "Near-fullscreen confirm: editor closed in %lld ms, clipboard ready in %lld ms\n",
+                         static_cast<long long>(returned), static_cast<long long>(confirm.elapsed()));
+            const auto copied = QImage::fromData(app.clipboard()->mimeData()->data("image/png")).convertToFormat(QImage::Format_ARGB32);
+            if (copied != expected) return std::fprintf(stderr, "Fullscreen copy changed the selected pixels\n"), false;
         } else if(attempt==2) {
             const QString path=files.filePath(QStringLiteral("repeat-%1.png").arg(all));
             QTimer::singleShot(0,&app,[path]{

@@ -1945,6 +1945,19 @@ private:
     }
     void copy() {
         const auto image=result(); if (image.isNull()) return;
+        if (overlay_) {
+            LinuxCaptureDelivery::CopyOptions options;
+            QImage original;
+            if (settings_ && settings_->captureFlag(LinuxSettings::CaptureFlag::AutoSave)) {
+                options = {settings_->saveDirectory(), LinuxCaptureDelivery::stem(*settings_), settings_->imageFormat(), true,
+                           settings_->captureFlag(LinuxSettings::CaptureFlag::FileUrl)};
+                if (settings_->captureFlag(LinuxSettings::CaptureFlag::SaveOriginal))
+                    original = jietuba::ExportService(scene_).export_base_image_only(scene_->selection_model->rect());
+            }
+            resetSelection();
+            LinuxCaptureDelivery::copyAsync(image, std::move(original), std::move(options));
+            return;
+        }
         QString path;
         if (settings_ && settings_->captureFlag(LinuxSettings::CaptureFlag::AutoSave)) {
             path=LinuxCaptureDelivery::save(*settings_,image);
